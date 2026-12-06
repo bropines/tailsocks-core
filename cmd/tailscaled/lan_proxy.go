@@ -89,6 +89,9 @@ func parseLANConfig(s, password string) (*lanConfig, error) {
 	if s == "" {
 		return nil, nil
 	}
+	if lanProxyOff {
+		return nil, errors.New("TS_LAN_PROXY is for the desktop; on Android the app opens the proxies itself")
+	}
 	if password == "" {
 		return nil, errors.New("the proxies are opened to the local network only with a password (TS_SOCKS5_PASS)")
 	}
@@ -117,6 +120,9 @@ var errProxyNotLoopback = errors.New("it takes only a loopback address such as 1
 
 // listenLoopback is net.Listen for TCP, but only on loopback.
 func listenLoopback(addr string) (net.Listener, error) {
+	if lanProxyOff {
+		return net.Listen("tcp", addr) // see lan_proxy_off.go
+	}
 	host, _, err := net.SplitHostPort(addr)
 	if err != nil {
 		return nil, err
@@ -144,6 +150,9 @@ func proxyFromLAN(ctx context.Context) bool {
 // connFromLAN reports whether conn is of a client that is not this computer.
 // It is, unless both its addresses are certainly loopback ones.
 func connFromLAN(conn net.Conn) bool {
+	if lanProxyOff {
+		return false // see lan_proxy_off.go
+	}
 	return !addrIsLoopback(conn.LocalAddr()) || !addrIsLoopback(conn.RemoteAddr())
 }
 

@@ -177,8 +177,8 @@ func guardLoopback(logf logger.Logf, ns *netstack.Impl, ht *health.Tracker) {
 	} else {
 		a = reachForMode(ns.ProcessLocalIPs, logf, os.Getenv("TS_TAILNET_REACH_FILE"), ownUDPRelays, ht)
 		ns.EndClosedFlows(logf, a.allow, a.closes)
-		if ns.ProcessLocalIPs {
-			guardHost(ns, a, ht) // see lan_host.go
+		if ns.ProcessLocalIPs && !lanProxyOff {
+			guardHost(ns, a, ht) // see lan_host.go and lan_proxy_off.go
 		}
 	}
 	ns.GuardLoopback(a.allow)
