@@ -81,6 +81,12 @@ func newExitGuard(logf logger.Logf, sys *tsd.System) (*tsdial.ExitGuard, error) 
 	if os.Getenv("TS_EXIT_GUARD_EXPECT") == "1" {
 		g.ExpectExitNode()
 	}
+	// TailSocks desktop: the TUN service blocks before an exit node is used;
+	// see exit_gate.go.
+	if socket := os.Getenv("TS_EXIT_GATE"); socket != "" {
+		g.Gate = newExitGate(logf, socket).set
+		logf("exit node kill switch: the TUN service at %s blocks before an exit node is used", socket)
+	}
 	var warning atomic.Bool
 	g.OnBlock = func() {
 		if !warning.CompareAndSwap(false, true) {

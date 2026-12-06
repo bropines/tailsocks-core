@@ -85,6 +85,13 @@ type ExitGuard struct {
 	// the prefs became known. It must not block. Set before use.
 	OnState func()
 
+	// Gate, if non-nil, is called with what SetPrefs got, before anything
+	// uses those prefs: whether an exit node is selected and whether the
+	// local network stays reachable beside it. Unlike the others it may
+	// block, and the backend waits for it. Set before use. TailSocks
+	// desktop; see cmd/tailscaled/exit_gate.go.
+	Gate func(selected, allowLAN bool)
+
 	// SearchDomains lets Go add the system's search domains to a public name
 	// also where the longer name may be asked directly; see
 	// lookupWithFallback. Off, the default, they are not added there. Set
@@ -134,6 +141,9 @@ func (g *ExitGuard) PrefsEdited(selected bool) {
 func (g *ExitGuard) SetPrefs(selected, allowLAN bool) {
 	if g == nil {
 		return
+	}
+	if g.Gate != nil {
+		g.Gate(selected || g.pending.Load(), allowLAN)
 	}
 	g.allowLAN.Store(allowLAN)
 	switch {
