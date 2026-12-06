@@ -569,6 +569,11 @@ func run() (err error) {
 	if envknob.Bool("TS_PLEASE_PANIC") {
 		panic("TS_PLEASE_PANIC asked us to panic")
 	}
+	// TailSocks desktop: before anything is cleaned up or changed; see
+	// other_clients.go.
+	if err := refuseOtherClients(args.tunname); err != nil {
+		return err
+	}
 	// Always clean up, even if we're going to run the server. This covers cases
 	// such as when a system was rebooted without shutting down, or tailscaled
 	// crashed, and would for example restore system DNS configuration.
