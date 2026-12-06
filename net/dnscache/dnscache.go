@@ -269,6 +269,16 @@ var staticHosts = sync.OnceValue(func() map[string][]netip.Addr {
 	return m
 })
 
+// isLocalhost: TailSocks desktop. This name is this computer, whatever a DNS
+// server says (RFC 6761), so nobody is asked. Windows' hosts file does not
+// have it. There Go's resolver would ask the network, and with no answer
+// nothing at localhost was found. With another computer's address, a control
+// server at http://localhost would be there. Names below it can be real, such
+// as in a container network.
+func isLocalhost(host string) bool {
+	return strings.EqualFold(strings.TrimSuffix(host, "."), "localhost")
+}
+
 func pickStaticIPs(ips []netip.Addr) (ip, v6 netip.Addr, allIPs []netip.Addr, err error) {
 	for _, a := range ips {
 		if !ip.IsValid() && a.Is4() {
@@ -321,6 +331,9 @@ func (r *Resolver) LookupIP(ctx context.Context, host string) (ip, v6 netip.Addr
 		ip = ip.Unmap()
 		r.dlogf("%q is an IP", host)
 		return ip, zaddr, []netip.Addr{ip}, nil
+	}
+	if isLocalhost(host) {
+		return pickStaticIPs([]netip.Addr{netip.AddrFrom4([4]byte{127, 0, 0, 1}), netip.IPv6Loopback()})
 	}
 
 	if ip, ip6, allIPs, ok := r.lookupIPCache(host); ok {
@@ -581,6 +594,10 @@ func (d *dialer) DialContext(ctx context.Context, network, address string) (retC
 func (d *dialer) shouldTryBootstrap(ctx context.Context, err error, dc *dialCall) bool {
 	// No need to do anything when we succeeded.
 	if err == nil {
+		return false
+	}
+
+	if isLocalhost(dc.host) { // TailSocks desktop
 		return false
 	}
 
