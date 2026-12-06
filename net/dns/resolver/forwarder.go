@@ -1183,16 +1183,29 @@ func ShouldUseRoutes(knobs *controlknobs.Knobs) bool {
 	}
 }
 
+// withoutControlProxy is for what passes on questions of other programs while
+// no exit node is protected. ALL_PROXY is set for the control server, but over
+// TCP and DoH those questions go through it too, as upstream does it. With
+// this they go out directly, as over UDP. (TailSocks desktop)
+var withoutControlProxy = envknob.RegisterBool("TS_DNS_WITHOUT_CONTROL_PROXY")
+
 func (f *forwarder) getDialerType() netx.DialFunc {
 	if f.exitGuard().Enforcing() {
 		// TailSocks: SystemDial never takes the exit node; UserDial does,
 		// and refuses when there is no route through it.
 		return f.dialer.UserDial
 	}
+	dial := f.dialer.SystemDial
 	if ShouldUseRoutes(f.controlKnobs) {
-		return f.dialer.UserDial
+		dial = f.dialer.UserDial
 	}
-	return f.dialer.SystemDial
+	if !withoutControlProxy() {
+		return dial
+	}
+	// TailSocks desktop: not through the proxy for control, as over UDP.
+	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		return dial(tsdial.WithoutProxy(ctx), network, addr)
+	}
 }
 
 func (f *forwarder) sendTCP(ctx context.Context, fq *forwardQuery, rr resolverAndDelay) (ret []byte, err error) {

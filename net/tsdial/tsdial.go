@@ -94,6 +94,7 @@ type Dialer struct {
 
 	netnsDialerOnce sync.Once
 	netnsDialer     netns.Dialer
+	unproxiedDialer *net.Dialer   // TailSocks: see WithoutProxy
 	sysDialForTest  netx.DialFunc // or nil
 
 	routes atomic.Pointer[bart.Table[bool]] // or nil if UserDial should not use routes. `true` indicates routes that point into the Tailscale interface
@@ -588,8 +589,13 @@ func (d *Dialer) SystemDial(ctx context.Context, network, addr string) (net.Conn
 	} else {
 		d.netnsDialerOnce.Do(func() {
 			d.netnsDialer = netns.NewDialer(d.logf, d.netMon)
+			d.unproxiedDialer = netns.NewUnproxiedDialer(d.logf, d.netMon)
 		})
-		c, err = d.netnsDialer.DialContext(ctx, network, addr)
+		if isWithoutProxy(ctx) {
+			c, err = d.unproxiedDialer.DialContext(ctx, network, addr)
+		} else {
+			c, err = d.netnsDialer.DialContext(ctx, network, addr)
+		}
 	}
 	if err != nil {
 		return nil, err
