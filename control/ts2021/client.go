@@ -22,6 +22,7 @@ import (
 
 	"tailscale.com/control/controlhttp"
 	"tailscale.com/health"
+	"tailscale.com/net/controladdr"
 	"tailscale.com/net/dnscache"
 	"tailscale.com/net/netmon"
 	"tailscale.com/net/tsdial"
@@ -100,6 +101,10 @@ type ClientOpts struct {
 	// protocol version to use instead of the default,
 	// of [tailcfg.CurrentCapabilityVersion].
 	ProtocolVersion uint16
+
+	// ControlAddress, if non-nil, is told where the server was. TailSocks
+	// desktop; see net/controladdr.
+	ControlAddress *controladdr.Store
 }
 
 // NewClient returns a new noiseClient for the provided server and machine key.
@@ -234,6 +239,13 @@ func (nc *Client) dial(ctx context.Context) (*Conn, error) {
 	// handshake.
 	timeoutSec += 5
 
+	// TailSocks desktop: the last address comes after all lookups, and those
+	// alone can take 10 seconds and then 6 times 3 (net/dnscache and
+	// net/dnsfallback).
+	if nc.opts.ControlAddress.Ready() {
+		timeoutSec += 30
+	}
+
 	// Be extremely defensive and ensure that the timeout is in the range
 	// [5, 60] seconds (e.g. if we accidentally get a negative number).
 	if timeoutSec > 60 {
@@ -267,6 +279,7 @@ func (nc *Client) dial(ctx context.Context) (*Conn, error) {
 	if err != nil {
 		return nil, err
 	}
+	nc.opts.ControlAddress.Connected(clientConn.Conn.RemoteAddr(), nc.opts.ServerPubKey) // TailSocks desktop
 
 	nc.mu.Lock()
 

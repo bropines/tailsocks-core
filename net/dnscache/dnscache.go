@@ -149,6 +149,14 @@ type Resolver struct {
 	// be added to all log messages printed with this logger.
 	Logf logger.Logf
 
+	// LastAddress, if non-nil, is told what the ordinary lookups find, and
+	// asked once all of them have failed. Its answer is not cached. TailSocks
+	// desktop; see net/controladdr.
+	LastAddress interface {
+		Resolved(host string, ips []netip.Addr)
+		Candidate(host string) (netip.Addr, bool)
+	}
+
 	sf singleflight.Group[string, ipRes]
 
 	mu      syncs.Mutex
@@ -337,6 +345,11 @@ func (r *Resolver) LookupIP(ctx context.Context, host string) (ip, v6 netip.Addr
 				}
 			}
 			r.dlogf("error resolving %q: %v", host, res.Err)
+			if r.LastAddress != nil { // TailSocks desktop
+				if ip, ok := r.LastAddress.Candidate(host); ok {
+					return ip, zaddr, []netip.Addr{ip}, nil
+				}
+			}
 			return zaddr, zaddr, nil, res.Err
 		}
 		r := res.Val
@@ -440,6 +453,9 @@ func (r *Resolver) lookupIP(ctx context.Context, host string) (ip, ip6 netip.Add
 	// Unmap everything; LookupNetIP can return mapped addresses (see #5698)
 	for i := range ips {
 		ips[i] = ips[i].Unmap()
+	}
+	if r.LastAddress != nil && (src == srcForward || src == srcCloud) { // TailSocks desktop
+		r.LastAddress.Resolved(host, ips)
 	}
 
 	have4 := false

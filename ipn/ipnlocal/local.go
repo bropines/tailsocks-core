@@ -54,6 +54,7 @@ import (
 	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/log/sockstatlog"
 	"tailscale.com/logpolicy"
+	"tailscale.com/net/controladdr"
 	"tailscale.com/net/dns"
 	"tailscale.com/net/dnscache"
 	"tailscale.com/net/dnsfallback"
@@ -411,6 +412,10 @@ type LocalBackend struct {
 	// dialPlan is any dial plan that we've received from the control
 	// server during a previous connection; it is cleared on logout.
 	dialPlan atomic.Pointer[tailcfg.ControlDialPlan] // TODO(nickkhyl): maybe move to nodeBackend?
+
+	// controlAddress is the control client's, or nil; guarded by mu.
+	// TailSocks desktop; see tailsocks_control_address.go.
+	controlAddress *controladdr.Store
 
 	// tkaSyncLock is used to make tkaSyncIfNeeded an exclusive
 	// section. This is needed to stop two map-responses in quick succession
@@ -2025,6 +2030,9 @@ func (b *LocalBackend) setControlClientStatusLocked(c controlclient.Client, st c
 	if err := b.initTKALocked(); err != nil {
 		b.logf("initTKALocked: %v", err)
 	}
+	if st.NetMap != nil && c != nil { // TailSocks desktop: not from the disk
+		b.saveControlAddressLocked()
+	}
 
 	// Perform all reconfiguration based on the netmap here.
 	var oldPeers []tailcfg.NodeView // set below only if hasPeerChangeWatcherLocked
@@ -3301,6 +3309,7 @@ func (b *LocalBackend) startLocked(opts ipn.Options) error {
 		Shutdown:             ccShutdown,
 		Bus:                  b.sys.Bus.Get(),
 		StartPaused:          b.shouldPauseControlClientLocked(prefs),
+		ControlAddress:       b.newControlAddressLocked(serverURL, loggedOut),
 	})
 	if err != nil {
 		return err
@@ -7169,6 +7178,7 @@ func (b *LocalBackend) Logout(ctx context.Context, actor ipnauth.Actor) error {
 	// Grab the current profile before we unlock the mutex, so that we can
 	// delete it later.
 	profile := b.pm.CurrentProfile()
+	controlAddress := b.controlAddress // TailSocks desktop
 
 	_, err := b.editPrefsLocked(
 		actor,
@@ -7181,6 +7191,9 @@ func (b *LocalBackend) Logout(ctx context.Context, actor ipnauth.Actor) error {
 	if err != nil {
 		return err
 	}
+	// TailSocks desktop: the logout itself may still need it to find the
+	// server. After that it is gone, confirmed or not.
+	defer b.forgetControlAddress(profile.ID(), controlAddress)
 
 	// Clear any previous dial plan(s), if set.
 	b.resetDialPlan()
