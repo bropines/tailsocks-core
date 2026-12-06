@@ -206,8 +206,11 @@ func (s *FileSystemForRemote) buildChild(share *drive.Share) *compositedav.Child
 					var std net.Dialer
 					return std.DialContext(ctx, "tcp", addr)
 				}
-				// assume this is a safesocket address
-				return safesocket.ConnectContext(ctx, addr)
+				// assume this is a safesocket address. TailSocks desktop: on
+				// Windows it must be of the same user. While the file server is
+				// off, another user could make a pipe with its name, and would
+				// get what others write to the shares.
+				return safesocket.ConnectCurrentUserContext(ctx, addr)
 			},
 		},
 	}
