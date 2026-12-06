@@ -56,6 +56,7 @@ import (
 	"tailscale.com/types/logger"
 	"tailscale.com/types/logid"
 	"tailscale.com/util/backoff"
+	"tailscale.com/util/clientmetric"
 	"tailscale.com/util/osdiag"
 	"tailscale.com/util/syspolicy/pkey"
 	"tailscale.com/util/syspolicy/policyclient"
@@ -168,6 +169,7 @@ var syslogf logger.Logf = logger.Discard
 func runWindowsService(pol *logpolicy.Policy) error {
 	go func() {
 		logger.Logf(log.Printf).JSON(1, "SupportInfo", osdiag.SupportInfo(osdiag.LogSupportInfoReasonStartup))
+		reportSideloadingState()
 	}()
 
 	if syslog, err := eventlog.Open(serviceName); err == nil {
@@ -320,6 +322,7 @@ func beWindowsSubprocess() bool {
 
 	log.Printf("Program starting: v%v: %#v", version.Long(), os.Args)
 	log.Printf("subproc mode: logid=%v", logID)
+	reportSideloadingState()
 	if err := envknob.ApplyDiskConfigError(); err != nil {
 		log.Printf("Error reading environment config: %v", err)
 	}
@@ -369,6 +372,27 @@ func beWindowsSubprocess() bool {
 		log.Fatalf("ipnserver: %v", err)
 	}
 	return true
+}
+
+var (
+	metricSideloadingDisabledByPolicy  = clientmetric.NewGauge("windows_sideloading_disabled_by_policy")
+	metricSideloadingDisabledByUser    = clientmetric.NewGauge("windows_sideloading_disabled_by_user")
+	metricSideloadingDisabledByDefault = clientmetric.NewGauge("windows_sideloading_disabled_by_default")
+)
+
+// reportSideloadingState logs whether app sideloading is enabled,
+// which the Windowed UI requires, and sets the metric for why it is not.
+func reportSideloadingState() {
+	state := winutil.GetSideloadingState()
+	log.Printf("app sideloading: %v", state)
+	switch state.Status() {
+	case winutil.SideloadingDisabledByPolicy:
+		metricSideloadingDisabledByPolicy.Set(1)
+	case winutil.SideloadingDisabledByUser:
+		metricSideloadingDisabledByUser.Set(1)
+	case winutil.SideloadingDisabledByDefault:
+		metricSideloadingDisabledByDefault.Set(1)
+	}
 }
 
 func beFirewallKillswitch() bool {
