@@ -66,6 +66,14 @@ type peerAPIServer struct {
 // kernel-level listener at all and instead rely on netstack intercepting
 // connections to the peerapi port. See [fakePeerAPIListener].
 func (s *peerAPIServer) skipKernelListener() bool {
+	if s.b.sys.IsNetstack() {
+		// TailSocks Desktop: there is no TUN, so listen would open the port
+		// at all addresses of this computer. WhoIs trusts the address that a
+		// connection comes from. In the local network its router, or who
+		// takes its place, could use that of a peer, and would be that peer.
+		// All peers come through netstack, so nothing needs the listener.
+		return true
+	}
 	switch runtime.GOOS {
 	case "android":
 		// Android for whatever reason often has problems creating the
