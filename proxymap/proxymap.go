@@ -29,6 +29,8 @@ type Mapper struct {
 	//
 	// +checklocks:mu
 	m map[mappingKey]netip.Addr
+
+	ended endedFlows // TailSocks: for Peer alone; guarded by mu
 }
 
 // String returns a human-readable representation of the current mappings.
@@ -67,6 +69,7 @@ func (m *Mapper) RegisterIPPortIdentity(proto string, ipport netip.AddrPort, tsI
 		return fmt.Errorf("proxymap: RegisterIPPortIdentity: already registered: %v/%v=>%v", k.proto, k.ap, v)
 	}
 	mak.Set(&m.m, k, tsIP)
+	delete(m.ended.m, k) // TailSocks
 	return nil
 }
 
@@ -76,6 +79,9 @@ func (m *Mapper) UnregisterIPPortIdentity(proto string, ipport netip.AddrPort) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	k := mappingKey{proto, ipport}
+	if tsIP, ok := m.m[k]; ok {
+		m.ended.add(k, tsIP, time.Now()) // TailSocks
+	}
 	delete(m.m, k) // safe to delete from a nil map
 }
 
