@@ -84,6 +84,8 @@ type Dialer struct {
 
 	exitPath atomic.Pointer[func() ExitPath] // TailSocks: or nil; see exit_path.go
 
+	tunnelSys tunnelSystem // TailSocks desktop: nil except in tests; see tunnel_only.go
+
 	peerClientOnce sync.Once
 	peerClient     *http.Client
 
@@ -645,6 +647,12 @@ func (d *Dialer) dialOneUser(ctx context.Context, network string, ipp netip.Addr
 		return d.NetstackDialTCP(ctx, ipp)
 	}
 
+	// TailSocks desktop: what is meant for a kernel TUN does not leave
+	// without it; see tunnel_only.go.
+	if d.tunnelOnly() && d.ExitGuard.isRouted(ipp.Addr()) {
+		return d.dialRouted(ctx, network, ipp)
+	}
+
 	// TailSocks: what follows leaves on the device's own network, unless a
 	// kernel TUN carries it (there is no netstack then, and the guard asks
 	// for the route itself). What is dialed directly, the guard also closes
@@ -763,7 +771,7 @@ func (d *Dialer) dialPeerAPI(ctx context.Context, network, addr string) (net.Con
 			return nil, err
 		}
 	}
-	return d.getPeerDialer().DialContext(ctx, network, addr)
+	return d.dialPeer(ctx, network, addr, ipp) // TailSocks desktop: see tunnel_only.go
 }
 
 // getPeerDialer returns the *net.Dialer to use to dial peers (e.g. for peerapi,

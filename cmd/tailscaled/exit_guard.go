@@ -86,6 +86,7 @@ func newExitGuard(logf logger.Logf, sys *tsd.System) (*tsdial.ExitGuard, error) 
 	if socket := os.Getenv("TS_EXIT_GATE"); socket != "" {
 		g.Gate = newExitGate(logf, socket).set
 		logf("exit node kill switch: the TUN service at %s blocks before an exit node is used", socket)
+		setTunnelOnly(g, logf, sys, runtime.GOOS) // see tunnel_only.go
 	}
 	var warning atomic.Bool
 	g.OnBlock = func() {

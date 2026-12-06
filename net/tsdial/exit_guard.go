@@ -92,6 +92,15 @@ type ExitGuard struct {
 	// desktop; see cmd/tailscaled/exit_gate.go.
 	Gate func(selected, allowLAN bool)
 
+	// TunnelOnly keeps what is dialed into a kernel TUN inside it; see
+	// tunnel_only.go. Set before use. TailSocks desktop.
+	TunnelOnly bool
+
+	// OnTunnel, if non-nil, is called at each such dial: with the reason if
+	// the TUN's interface cannot be used, and with nil if it can. It must not
+	// block. Set before use.
+	OnTunnel func(error)
+
 	// SearchDomains lets Go add the system's search domains to a public name
 	// also where the longer name may be asked directly; see
 	// lookupWithFallback. Off, the default, they are not added there. Set
@@ -293,6 +302,7 @@ type directConn struct {
 	ip netip.Addr
 
 	withoutAllow bool // see WithoutAllow
+	unbound      bool // see trackUnbound
 }
 
 // directPacketConn is a directConn over UDP. It stays a net.PacketConn: the Go
@@ -387,7 +397,7 @@ func (g *ExitGuard) closeRefused() {
 	var refused []*directConn
 	g.mu.Lock()
 	for dc := range g.direct {
-		if g.refusalWithAllow(dc.ip, dc.withoutAllow) != nil {
+		if dc.refused() {
 			refused = append(refused, dc)
 			delete(g.direct, dc)
 		}
