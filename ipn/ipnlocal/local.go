@@ -7675,6 +7675,10 @@ func (b *LocalBackend) OperatorUserName() string {
 // OperatorUserID returns the current pref's OperatorUser's ID (in
 // os/user.User.Uid string form), or the empty string if none.
 func (b *LocalBackend) OperatorUserID() string {
+	// TailSocks desktop; see tailsocks_owner.go.
+	if uid, set := localAPIOwner(); set {
+		return uid
+	}
 	opUserName := b.OperatorUserName()
 	if opUserName == "" {
 		return ""
