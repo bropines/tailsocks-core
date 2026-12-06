@@ -25,6 +25,10 @@ const (
 
 var wintunInterfaceGUID = must.Get(windows.GUIDFromString(tsconst.WintunInterfaceGUID))
 
+// TailSocks: our own Wintun adapter (tsconst.OwnWintunGUID) is a Tailscale
+// interface too and must never be taken for the default route.
+var ownWintunInterfaceGUID = must.Get(windows.GUIDFromString(tsconst.OwnWintunGUID))
+
 func init() {
 	likelyHomeRouterIP = likelyHomeRouterIPWindows
 	if buildfeatures.HasUseProxy {
@@ -209,7 +213,7 @@ func GetWindowsDefault(family winipcfg.AddressFamily) (*winipcfg.MibIfRow2, erro
 		if iface.Type == winipcfg.IfTypeSoftwareLoopback {
 			continue
 		}
-		if iface.InterfaceGUID == wintunInterfaceGUID {
+		if iface.InterfaceGUID == wintunInterfaceGUID || iface.InterfaceGUID == ownWintunInterfaceGUID {
 			continue
 		}
 
