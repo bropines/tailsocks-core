@@ -160,6 +160,7 @@ type loopbackAllow struct {
 	remote *remoteForwarder // nil without a socket path
 
 	desktop    bool             // see desktop_reach.go
+	relays     *udpRelays       // only on a computer
 	onFailsafe func(why string) // nil, or called for each read that fails
 
 	policy  atomic.Pointer[reachPolicy] // nil before the first read
@@ -174,7 +175,7 @@ func guardLoopback(logf logger.Logf, ns *netstack.Impl, ht *health.Tracker) {
 	if runtime.GOOS == "android" {
 		a = newLoopbackAllow(logf, args.socketpath, remoteForward.Load())
 	} else {
-		a = newDesktopReach(logf, os.Getenv("TS_TAILNET_REACH_FILE"), ht)
+		a = newDesktopReach(logf, os.Getenv("TS_TAILNET_REACH_FILE"), ownUDPRelays, ht)
 		ns.EndClosedFlows(logf, a.allow, a.closes)
 	}
 	ns.GuardLoopback(a.allow)
@@ -204,7 +205,14 @@ func (a *loopbackAllow) allow(proto ipproto.Proto, port uint16) bool {
 	if !a.desktop && proto == ipproto.TCP && port == remoteManagementPort {
 		return a.remote != nil && a.remote.keeps(port)
 	}
-	return a.current().allows(reachPort{proto, port})
+	if !a.current().allows(reachPort{proto, port}) {
+		return false
+	}
+	if a.desktop && proto == ipproto.UDP {
+		ok, err := a.relays.allows(port)
+		return ok && err == nil // the next read of the policy shows the error
+	}
+	return true
 }
 
 // current is the policy as of at most tailnetReachTTL ago.

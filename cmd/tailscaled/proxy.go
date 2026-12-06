@@ -116,13 +116,15 @@ func mkProxyStartFunc(socksListener, httpListener net.Listener) proxyStartFunc {
 				Username: os.Getenv("TS_SOCKS5_USER"),
 				Password: os.Getenv("TS_SOCKS5_PASS"),
 				Logf:   logger.WithPrefix(logf, "socks5: "),
-				Dialer: guardProxyDial(socksListener, dialer.UserDial),
+				Dialer: ownUDPRelays.guardDial(guardProxyDial(socksListener, dialer.UserDial)),
 
-				UDPSender:   proxyUDPSender,
+				UDPSender:   ownUDPRelays.sender,
+				OnUDPListen: ownUDPRelays.opened,
 				UDPContext:  proxyUDPContext,
 				UDPBindAddr: proxyUDPBindAddr,
 				Admit:       newProxyPeers(logger.WithPrefix(logf, "socks5: "), socksListener).admit,
 			}
+			ownUDPRelays.socks.Store(uint32(listenerPort(socksListener.Addr())))
 			go func() {
 				log.Fatalf("SOCKS5 server exited: %v", ss.Serve(socksListener))
 			}()

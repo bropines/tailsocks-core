@@ -33,7 +33,7 @@ func TestDesktopReach(t *testing.T) {
 	}
 	const good = "mode default\nclose tcp 41001\n"
 	write(good)
-	a := newDesktopReach(t.Logf, file, ht)
+	a := newDesktopReach(t.Logf, file, &udpRelays{prefix: filepath.Join(t.TempDir(), "one.")}, ht)
 	asks(t, a, ipproto.TCP, 41001, false)
 	asks(t, a, ipproto.UDP, 41001, true)
 	asks(t, a, ipproto.TCP, 5555, true)
@@ -74,7 +74,7 @@ func TestDesktopReach(t *testing.T) {
 func TestDesktopReachWithoutAPath(t *testing.T) {
 	ht := health.NewTracker(eventbustest.NewBus(t))
 	ht.SetIPNState("Running", true)
-	a := newDesktopReach(t.Logf, "", ht)
+	a := newDesktopReach(t.Logf, "", &udpRelays{prefix: filepath.Join(t.TempDir(), "one.")}, ht)
 	asks(t, a, ipproto.TCP, 5555, false)
 	waitReachWarning(t, "no path", ht, true)
 }
@@ -93,7 +93,7 @@ func TestDesktopReachAge(t *testing.T) {
 		}
 	}
 	write("mode default\n")
-	a := newDesktopReach(t.Logf, file, ht)
+	a := newDesktopReach(t.Logf, file, &udpRelays{prefix: filepath.Join(t.TempDir(), "one.")}, ht)
 	asks(t, a, ipproto.TCP, 41001, true)
 	write("mode default\nclose tcp 41001\n")
 	asks(t, a, ipproto.TCP, 41001, true) // the control: it is still trusted
@@ -133,7 +133,7 @@ func TestDesktopReachCloses(t *testing.T) {
 	if err := os.WriteFile(file, []byte("mode default\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	a := newDesktopReach(func(string, ...any) {}, file, ht)
+	a := newDesktopReach(func(string, ...any) {}, file, &udpRelays{prefix: filepath.Join(t.TempDir(), "one.")}, ht)
 	for policy, want := range map[string]bool{
 		"mode default\nclose tcp 41001\n": true,
 		"mode strict\nclose tcp 41001\n":  true,

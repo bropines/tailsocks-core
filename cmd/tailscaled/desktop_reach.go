@@ -53,8 +53,8 @@ var reachWarnable = health.Register(&health.Warnable{
 })
 
 // newDesktopReach returns the allow list for a daemon on a computer.
-func newDesktopReach(logf logger.Logf, file string, ht *health.Tracker) *loopbackAllow {
-	a := &loopbackAllow{logf: logf, file: file, desktop: true}
+func newDesktopReach(logf logger.Logf, file string, relays *udpRelays, ht *health.Tracker) *loopbackAllow {
+	a := &loopbackAllow{logf: logf, file: file, desktop: true, relays: relays}
 	var warning atomic.Bool
 	a.onFailsafe = func(why string) {
 		if !warning.CompareAndSwap(false, true) {
@@ -87,11 +87,13 @@ func (a *loopbackAllow) reread() *reachPolicy {
 // closes is for netstack.Impl.EndClosedFlows: which ports are closed by name
 // now. These are the proxies of all accounts, except in strict mode and while
 // the policy cannot be used: then nothing is named, new flows are refused, and
-// the others stay.
+// the others stay. The relays of udp_relays.go count as named in either mode.
 func (a *loopbackAllow) closes() func(proto ipproto.Proto, port uint16) bool {
 	p := a.current()
+	relays, err := a.relays.closedPorts()
 	return func(proto ipproto.Proto, port uint16) bool {
-		return slices.Contains(p.closed, reachPort{proto, port})
+		return slices.Contains(p.closed, reachPort{proto, port}) ||
+			proto == ipproto.UDP && err == nil && relays[port] // the next read of the policy shows the error
 	}
 }
 
@@ -100,6 +102,10 @@ func (a *loopbackAllow) loadDesktop() *reachPolicy {
 	closed := func(err error) *reachPolicy { return &reachPolicy{strict: true, failsafe: err.Error()} }
 	if a.file == "" {
 		return closed(errors.New("TS_TAILNET_REACH_FILE is not set"))
+	}
+	// Nobody uses port 0, so this does not ask the policy that is being read.
+	if _, err := a.relays.allows(0); err != nil {
+		return closed(err)
 	}
 	b, err := os.ReadFile(a.file)
 	// On Windows the file may be unreadable while the layer replaces it.

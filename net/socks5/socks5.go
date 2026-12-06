@@ -156,6 +156,12 @@ type Server struct {
 	// its connection came to. Its datagrams are then forwarded as well, and
 	// may not come from the port it announces.
 	UDPBindAddr func(ctx context.Context) netip.Addr
+
+	// OnUDPListen, if set, is called with the address of the client's TCP
+	// connection and the port that its UDP ASSOCIATE has opened, before the
+	// client learns it; closed is called after the port is closed. After an
+	// error the request fails.
+	OnUDPListen func(client net.Addr, port uint16) (closed func(), err error)
 }
 
 func (s *Server) dial(ctx context.Context, network, addr string) (net.Conn, error) {
@@ -477,6 +483,18 @@ func (c *Conn) handleUDP() error {
 	}
 	if forwardedAt.IsValid() {
 		bindAddr = forwardedAt.String()
+	}
+	if c.srv.OnUDPListen != nil {
+		closed, err := c.srv.OnUDPListen(c.clientConn.RemoteAddr(), bindPort)
+		if err != nil {
+			buf, _ := errorResponse(generalFailure).marshal()
+			c.clientConn.Write(buf)
+			return fmt.Errorf("udp associate: %w", err)
+		}
+		defer func() {
+			clientUDPConn.Close()
+			closed()
+		}()
 	}
 
 	res := &response{
