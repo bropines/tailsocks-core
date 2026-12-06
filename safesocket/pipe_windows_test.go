@@ -19,6 +19,10 @@ func TestExpectedWindowsTypes(t *testing.T) {
 	if got, want := fmt.Sprintf("%T", ln), "*safesocket.winIOPipeListener"; got != want {
 		t.Errorf("got listener type %q; want %q", got, want)
 	}
+	if !isAdministrator(t) { // TailSocks desktop: see windowsSDDL
+		testAcceptRefused(t, ln, sock)
+		return
+	}
 
 	errs := make(chan error, 2)
 

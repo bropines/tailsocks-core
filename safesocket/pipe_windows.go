@@ -25,8 +25,13 @@ func connect(ctx context.Context, path string) (net.Conn, error) {
 	defer cancel()
 	// We use the identification impersonation level so that tailscaled may
 	// obtain information about our token for access control purposes.
-	return winio.DialPipeAccessImpLevel(ctx, path, windows.GENERIC_READ|windows.GENERIC_WRITE, winio.PipeImpLevelIdentification)
+	return winio.DialPipeAccessImpLevel(ctx, path, clientAccess, winio.PipeImpLevelIdentification)
 }
+
+// clientAccess is all that a client needs: to read, and to write data.
+// TailSocks desktop: GENERIC_WRITE would also ask for the right to create
+// instances of the pipe, which windowsSDDL does not give to users.
+const clientAccess = windows.GENERIC_READ | windows.FILE_WRITE_DATA
 
 // connectCurrentUser connects to the pipe at path and then verifies that the
 // pipe could only have been created, and can only be served, by the current
@@ -103,13 +108,22 @@ func checkPipeExclusiveToCurrentUser(c net.Conn) error {
 }
 
 // windowsSDDL is the Security Descriptor set on the namedpipe.
-// It provides read/write access to all users and the local system.
+// It lets all users connect, read and write data.
 //
-// It deliberately sets no owner or group: the creator becomes the owner.
-// Naming the Administrators group as the owner, as this once did, made
-// listening fail for a tailscaled run by a non-administrator, since only
-// administrators may assign that SID as an owner.
-const windowsSDDL = "D:P(A;;GWGR;;;BU)(A;;GWGR;;;SY)"
+// TailSocks desktop: only the local system and administrators may create
+// instances of the pipe. Otherwise another user could serve some of the
+// clients of tailscaled, and get an auth key or show a login link of their
+// own. The prefix of its name does not stop that: in a Windows VM a user
+// without any administrator's rights did it. The right is
+// FILE_CREATE_PIPE_INSTANCE, 0x4, which GENERIC_WRITE has. It is also called
+// FILE_APPEND_DATA. So users get 0x12008b: to read data, attributes and
+// extended attributes, to write data, READ_CONTROL and SYNCHRONIZE.
+//
+// It deliberately sets no owner or group: the creator becomes the owner, and
+// only administrators may make their group the owner. Anyone else can make
+// the first instance, but Accept fails: it makes another one to serve each
+// client. A tailscaled run by them must use listenCurrentUser instead.
+const windowsSDDL = "D:P(A;;0x12008b;;;BU)(A;;GWGR;;;SY)(A;;GWGR;;;BA)"
 
 func init() {
 	listenCurrentUserHook = listenCurrentUser
