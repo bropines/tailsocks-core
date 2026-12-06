@@ -257,14 +257,14 @@ func TestExitGuardDirectDNS(t *testing.T) {
 
 				ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 				defer cancel()
-				got := make(chan packet, 1)
+				got := make(chan *Response, 1)
 				err := f.forwardWithDestChan(ctx, packet{
 					bs: makeTestRequest(t, name, dns.TypeA, 0), family: family, addr: netip.MustParseAddrPort("127.0.0.1:12345"),
 				}, got)
 				var res []byte
 				select {
 				case p := <-got:
-					res = p.bs
+					res = p.Bs
 				default:
 				}
 				if tt.wantDirect {

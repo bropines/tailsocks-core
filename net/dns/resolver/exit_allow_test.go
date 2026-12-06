@@ -68,7 +68,7 @@ func TestExitAllowUpstreams(t *testing.T) {
 					defer cancel()
 					f.forwardWithDestChan(ctx, packet{
 						bs: makeTestRequest(t, name, dns.TypeA, 0), family: family, addr: netip.MustParseAddrPort("127.0.0.1:12345"),
-					}, make(chan packet, 1))
+					}, make(chan *Response, 1))
 					if got := direct.Load() > 0; got != tt.wantDirect {
 						t.Errorf("route %v: asked directly: %v, want %v", routeUp, got, tt.wantDirect)
 					}
