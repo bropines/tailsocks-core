@@ -20,6 +20,8 @@ func NewUnproxiedDialer(logf logger.Logf, netMon *netmon.Monitor) *net.Dialer {
 	d := &net.Dialer{KeepAlive: netknob.PlatformTCPKeepAlive()}
 	if !disabled.Load() {
 		d.Control = control(logf, netMon)
+	} else {
+		d.Control = tunnelBypassControl(logf, netMon) // see tunnel_bypass.go
 	}
 	return d
 }

@@ -921,6 +921,7 @@ func tryEngine(logf logger.Logf, sys *tsd.System, name string) (onlyNetstack boo
 	androidVPNMode = name == androidVPNTunName
 	netstackSubnetRouter := onlyNetstack // but mutated later on some platforms
 	netns.SetEnabled(!onlyNetstack && !androidVPNMode)
+	setTunnelBypass(logf, onlyNetstack && !androidVPNMode) // TailSocks desktop: see tunnel_bypass.go
 
 	if buildfeatures.HasBird && args.birdSocketPath != "" {
 		conf.BIRDSocket = args.birdSocketPath

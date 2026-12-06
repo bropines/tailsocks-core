@@ -92,7 +92,8 @@ func Listener(logf logger.Logf, netMon *netmon.Monitor) *net.ListenConfig {
 		panic("netns.Listener called with nil netMon")
 	}
 	if disabled.Load() {
-		return new(net.ListenConfig)
+		// TailSocks desktop: see tunnel_bypass.go.
+		return &net.ListenConfig{Control: tunnelBypassControl(logf, netMon)}
 	}
 	return &net.ListenConfig{Control: control(logf, netMon)}
 }
@@ -119,6 +120,9 @@ func FromDialer(logf logger.Logf, netMon *netmon.Monitor, d *net.Dialer) Dialer 
 		panic("netns.FromDialer called with nil netMon")
 	}
 	if disabled.Load() {
+		if c := tunnelBypassControl(logf, netMon); c != nil { // TailSocks desktop: see tunnel_bypass.go
+			d.Control = c
+		}
 		if wrapDialer != nil {
 			return wrapDialer(d)
 		}
