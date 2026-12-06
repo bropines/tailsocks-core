@@ -597,6 +597,7 @@ func TestLoadCachedNetMap(t *testing.T) {
 
 	pm := must.Get(newProfileManager(new(mem.Store), logf, health.NewTracker(sys.Bus.Get())))
 	pm.currentProfile = (&ipn.LoginProfile{ID: "id0"}).View()
+	pm.prefs = ipn.NewPrefs().View() // TailSocks: logged in, or the cache is not loaded
 	clb.pm = pm
 
 	// Start up the node. We can't actually log in, because we have no
@@ -693,6 +694,7 @@ func TestUpdateNetMapCache(t *testing.T) {
 
 	pm := must.Get(newProfileManager(new(mem.Store), logf, health.NewTracker(sys.Bus.Get())))
 	pm.currentProfile = (&ipn.LoginProfile{ID: "id0"}).View()
+	pm.prefs = ipn.NewPrefs().View() // TailSocks: logged in, or the cache is not loaded
 	clb.pm = pm
 	if err := clb.Start(ipn.Options{}); err != nil {
 		t.Fatalf("Start local backend: %v", err)
@@ -5471,7 +5473,7 @@ func TestDriveManageShares(t *testing.T) {
 				self.CapMap = tailcfg.NodeCapMap{nodecap.TaildriveShare: nil}
 				nm.SelfNode = self.View()
 				b.currentNode().SetNetMap(nm)
-				b.sys.Set(driveimpl.NewFileSystemForRemote(b.logf))
+				b.sys.Set(driveimpl.NewFileSystemForRemote(b.logf, nil))
 			}
 			b.mu.Unlock()
 

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"strings"
 	"sync"
 
 	"github.com/tailscale/xnet/webdav"
@@ -113,7 +114,7 @@ func (s *FileServer) SetShares(shares map[string]string) {
 	defer s.UnlockShares()
 	s.ClearSharesLocked()
 	for name, path := range shares {
-		s.AddShareLocked(name, path)
+		s.AddShareLocked(strings.ToLower(name), path)
 	}
 }
 
@@ -147,7 +148,7 @@ func (s *FileServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	r.URL.Path = shared.Join(parts[2:]...)
-	share := parts[1]
+	share := strings.ToLower(parts[1])
 	s.sharesMu.RLock()
 	h, found := s.shareHandlers[share]
 	s.sharesMu.RUnlock()

@@ -48,6 +48,7 @@ import (
 	"tailscale.com/logpolicy"
 	"tailscale.com/net/dns"
 	"tailscale.com/net/netmon"
+	"tailscale.com/net/tsdial"
 	"tailscale.com/net/tstun"
 	wintunconst "tailscale.com/tsconst/wintun"
 	"tailscale.com/tsd"
@@ -354,7 +355,12 @@ func beWindowsSubprocess() bool {
 	}
 	sys.Set(netMon)
 
-	sys.Set(driveimpl.NewFileSystemForRemote(log.Printf))
+	sys.Set(driveimpl.NewFileSystemForRemote(log.Printf, func() *tsdial.Dialer {
+		if d, ok := sys.Dialer.GetOK(); ok {
+			return d
+		}
+		return nil
+	}))
 
 	publicLogID, _ := logid.ParsePublicID(logID)
 	err = startIPNServer(ctx, log.Printf, publicLogID, sys)

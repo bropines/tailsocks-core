@@ -27,27 +27,33 @@ import (
 	"tailscale.com/drive/driveimpl/compositedav"
 	"tailscale.com/drive/driveimpl/dirfs"
 	"tailscale.com/drive/driveimpl/shared"
+	"tailscale.com/net/tsaddr"
+	"tailscale.com/net/tsdial"
 	"tailscale.com/safesocket"
 	"tailscale.com/types/logger"
 )
 
-func NewFileSystemForRemote(logf logger.Logf) *FileSystemForRemote {
+func NewFileSystemForRemote(logf logger.Logf, getDialer func() *tsdial.Dialer) *FileSystemForRemote {
 	if logf == nil {
 		logf = log.Printf
 	}
 	fs := &FileSystemForRemote{
 		logf:        logf,
 		lockSystem:  webdav.NewMemLS(),
+		getDialer:   getDialer,
 		children:    make(map[string]*compositedav.Child),
 		userServers: make(map[string]*userServer),
 	}
 	return fs
 }
 
-// FileSystemForRemote implements drive.FileSystemForRemote.
+// FileSystemForRemote is the drive filesystem exposed to remote nodes. It
+// provides a unified WebDAV interface to local directories that have been
+// shared.
 type FileSystemForRemote struct {
 	logf       logger.Logf
 	lockSystem webdav.LockSystem
+	getDialer  func() *tsdial.Dialer
 
 	// mu guards the below values. Acquire a write lock before updating any of
 	// them, acquire a read lock before reading any of them.
@@ -185,9 +191,18 @@ func (s *FileSystemForRemote) buildChild(share *drive.Share) *compositedav.Child
 					return nil, err
 				}
 
-				_, err = netip.ParseAddrPort(addr)
+				ipp, err := netip.ParseAddrPort(addr)
 				if err == nil {
-					// this is a regular network address, dial normally
+					// this is a regular network address
+					if tsaddr.IsTailscaleIP(ipp.Addr()) {
+						var dialer *tsdial.Dialer
+						if s.getDialer != nil {
+							dialer = s.getDialer()
+						}
+						if dialer != nil {
+							return dialer.UserDial(ctx, "tcp", addr)
+						}
+					}
 					var std net.Dialer
 					return std.DialContext(ctx, "tcp", addr)
 				}
