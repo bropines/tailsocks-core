@@ -478,6 +478,11 @@ var debugMux *http.ServeMux
 func run() (err error) {
 	var logf logger.Logf = log.Printf
 
+	// TailSocks: before anything that needs the network; see cleanup_rules.go.
+	if done, err := cleanUpRules(logf); done {
+		return err
+	}
+
 	// Install an event bus as early as possible, so that it's
 	// available universally when setting up everything else.
 	sys := tsd.NewSystem()
