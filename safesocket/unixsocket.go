@@ -83,9 +83,5 @@ func tailscaledRunningUnderLaunchd() bool {
 // socketPermissionsForOS returns the permissions to use for the
 // tailscaled.sock.
 func socketPermissionsForOS() os.FileMode {
-	if PlatformUsesPeerCreds() {
-		return 0666
-	}
-	// Otherwise, root only.
-	return 0600
+	return 0666
 }
