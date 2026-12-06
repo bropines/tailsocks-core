@@ -193,7 +193,7 @@ func ConfigFromBytes(jsonEnc []byte) (*Config, error) {
 type stderrWriter struct{}
 
 func (stderrWriter) Write(buf []byte) (int, error) {
-	return os.Stderr.Write(buf)
+	return writeStderr(buf)
 }
 
 type logWriter struct {
@@ -683,7 +683,7 @@ func (opts Options) init(disableLogging bool) (*logtail.Config, *Policy) {
 
 	var logOutput io.Writer = lw
 
-	if runtime.GOOS == "windows" && conf.Collection == logtail.CollectionNode {
+	if ownLog == nil && runtime.GOOS == "windows" && conf.Collection == logtail.CollectionNode {
 		logID := newc.PublicID.String()
 		exe, _ := os.Executable()
 		if strings.EqualFold(filepath.Base(exe), "tailscaled.exe") {
