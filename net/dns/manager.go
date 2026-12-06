@@ -374,6 +374,9 @@ func (m *Manager) compileConfig(cfg Config) (rcfg resolver.Config, ocfg OSConfig
 		// Set search domains, but nothing else. This also covers the
 		// case where cfg is entirely zero, in which case these
 		// configs clear all Tailscale DNS settings.
+		if runtime.GOOS != "plan9" {
+			rcfg.Routes = m.catchAllInNetstack(routes, nil) // TailSocks
+		}
 		return rcfg, ocfg, nil
 	case cfg.hasDefaultIPResolversOnly() && !cfg.hasHostsWithoutSplitDNSRoutes():
 		// Trivial CorpDNS configuration, just override the OS resolver.
@@ -387,6 +390,7 @@ func (m *Manager) compileConfig(cfg Config) (rcfg resolver.Config, ocfg OSConfig
 		// addresses directly to OS.
 		// https://github.com/tailscale/tailscale/issues/1666
 		ocfg.Nameservers = toIPsOnly(cfg.DefaultResolvers)
+		rcfg.Routes = m.catchAllInNetstack(routes, cfg.DefaultResolvers) // TailSocks
 		return rcfg, ocfg, nil
 	case cfg.hasDefaultResolvers():
 		// Default resolvers plus other stuff always ends up proxying
