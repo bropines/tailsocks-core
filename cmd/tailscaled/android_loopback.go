@@ -175,7 +175,7 @@ func guardLoopback(logf logger.Logf, ns *netstack.Impl, ht *health.Tracker) {
 	if runtime.GOOS == "android" {
 		a = newLoopbackAllow(logf, args.socketpath, remoteForward.Load())
 	} else {
-		a = newDesktopReach(logf, os.Getenv("TS_TAILNET_REACH_FILE"), ownUDPRelays, ht)
+		a = reachForMode(ns.ProcessLocalIPs, logf, os.Getenv("TS_TAILNET_REACH_FILE"), ownUDPRelays, ht)
 		ns.EndClosedFlows(logf, a.allow, a.closes)
 	}
 	ns.GuardLoopback(a.allow)

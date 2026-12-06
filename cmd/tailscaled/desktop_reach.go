@@ -74,6 +74,20 @@ func newDesktopReach(logf logger.Logf, file string, relays *udpRelays, ht *healt
 	return a
 }
 
+// reachForMode returns the allow list of this daemon. netstackOnly says that
+// peers reach this computer's addresses only through netstack.
+//
+// With a TUN device the system itself takes those connections, and no list of
+// netstack closes them. Nobody writes the file then. The other ways through
+// netstack to localhost stay closed, but the warning would say that programs
+// are closed to the tailnet though peers may reach them, so there is none.
+func reachForMode(netstackOnly bool, logf logger.Logf, file string, relays *udpRelays, ht *health.Tracker) *loopbackAllow {
+	if netstackOnly {
+		return newDesktopReach(logf, file, relays, ht)
+	}
+	return &loopbackAllow{logf: logf, file: file, desktop: true, relays: relays}
+}
+
 // reread reads the policy, even if the last one is not too old yet (see
 // current). Like there, there is one read at a time. The layer opens the
 // proxies of a new account a little more than tailnetReachTTL after it has
