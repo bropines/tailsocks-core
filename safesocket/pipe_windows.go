@@ -273,6 +273,9 @@ type winIOPipeListener struct {
 	net.Listener // must be from winio.ListenPipe
 }
 
+// Close does not wait forever; see ClosePipeListener. (TailSocks desktop)
+func (lw *winIOPipeListener) Close() error { return ClosePipeListener(lw.Listener) }
+
 func (lw *winIOPipeListener) Accept() (net.Conn, error) {
 	conn, err := lw.Listener.Accept()
 	if err != nil {
