@@ -36,22 +36,33 @@ func TestTunnelBypassControl(t *testing.T) {
 	netMon := netmon.NewStatic()
 	SetEnabled(false) // userspace-networking mode
 
-	// Upstream: no Control, and a caller's own stays.
-	own := func(string, string, syscall.RawConn) error { return nil }
-	if d := FromDialer(t.Logf, netMon, &net.Dialer{Control: own}).(*net.Dialer); d.Control == nil {
-		t.Error("without a bypass the dialer's own Control was dropped")
+	// Upstream: no hook, and a caller's own ControlContext stays.
+	own := func(context.Context, string, string, syscall.RawConn) error { return nil }
+	if d := FromDialer(t.Logf, netMon, &net.Dialer{ControlContext: own}).(*net.Dialer); d.ControlContext == nil {
+		t.Error("without a bypass the dialer's own ControlContext was dropped")
 	}
-	if NewDialer(t.Logf, netMon).(*net.Dialer).Control != nil || Listener(t.Logf, netMon).Control != nil ||
+	if NewDialer(t.Logf, netMon).(*net.Dialer).ControlContext != nil || Listener(t.Logf, netMon).Control != nil ||
 		NewUnproxiedDialer(t.Logf, netMon).Control != nil {
-		t.Fatal("without a bypass a socket gets a Control")
+		t.Fatal("without a bypass a socket gets a hook")
 	}
 
+	// Dialers made by FromDialer carry the bypass in ControlContext (Tailscale
+	// 1.106 panics on Control there); the listener and the unproxied dialer
+	// in Control.
+	viaContext := func(cc func(context.Context, string, string, syscall.RawConn) error) func(string, string, syscall.RawConn) error {
+		if cc == nil {
+			return nil
+		}
+		return func(network, address string, c syscall.RawConn) error {
+			return cc(context.Background(), network, address, c)
+		}
+	}
 	SetTunnelBypass(t.Logf, "tailsocks-hev")
 	controls := map[string]func(string, string, syscall.RawConn) error{
-		"dialer":     NewDialer(t.Logf, netMon).(*net.Dialer).Control,
+		"dialer":     viaContext(NewDialer(t.Logf, netMon).(*net.Dialer).ControlContext),
 		"listener":   Listener(t.Logf, netMon).Control,
 		"unproxied":  NewUnproxiedDialer(t.Logf, netMon).Control,
-		"fromDialer": FromDialer(t.Logf, netMon, &net.Dialer{}).(*net.Dialer).Control,
+		"fromDialer": viaContext(FromDialer(t.Logf, netMon, &net.Dialer{}).(*net.Dialer).ControlContext),
 	}
 	for name, c := range controls {
 		if c == nil {
