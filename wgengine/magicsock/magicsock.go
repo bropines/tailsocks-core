@@ -1190,7 +1190,9 @@ func (c *Conn) Ping(peer tailcfg.NodeView, res *ipnstate.PingResult, size int, c
 	}
 	res.NodeName = peer.Name() // prefer DNS name
 	if res.NodeName == "" {
-		res.NodeName = peer.Hostinfo().Hostname() // else hostname
+		if hi := peer.Hostinfo(); hi.Valid() { // TailSocks: a peer may have none
+			res.NodeName = hi.Hostname() // else hostname
+		}
 	} else {
 		res.NodeName, _, _ = strings.Cut(res.NodeName, ".")
 	}

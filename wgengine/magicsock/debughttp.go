@@ -200,7 +200,10 @@ func peerDebugName(p tailcfg.NodeView) string {
 	if base, _, ok := strings.Cut(n, "."); ok {
 		return base
 	}
-	return p.Hostinfo().Hostname()
+	if hi := p.Hostinfo(); hi.Valid() { // TailSocks: a peer may have none
+		return hi.Hostname()
+	}
+	return ""
 }
 
 func addrPortLess(a, b netip.AddrPort) bool {
