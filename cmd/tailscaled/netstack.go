@@ -50,6 +50,7 @@ func newNetstack(logf logger.Logf, sys *tsd.System, onlyNetstack bool) (tsd.Nets
 	// TailSocks: with a real TUN netstack still keeps the app's
 	// remote-management port; see android_remote.go.
 	forwardRemoteManagement(logf, ns)
+	handOffRemote(logf, ns, onlyNetstack) // see desktop_remote.go
 	// TailSocks: and what it hands to localhost is only what the app opened;
 	// see android_loopback.go.
 	guardLoopback(logf, ns, sys.HealthTracker.Get())
