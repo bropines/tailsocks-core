@@ -34,6 +34,7 @@ import (
 	"tailscale.com/feature/buildfeatures"
 	"tailscale.com/kube/kubetypes"
 	"tailscale.com/syncs"
+	"tailscale.com/tsconst"
 	"tailscale.com/types/opt"
 	"tailscale.com/util/testenv"
 	"tailscale.com/version"
@@ -628,7 +629,7 @@ func getPlatformEnvFiles() []string {
 	switch runtime.GOOS {
 	case "windows":
 		return []string{
-			filepath.Join(os.Getenv("ProgramData"), "Tailscale", "tailscaled-env.txt"),
+			filepath.Join(os.Getenv("ProgramData"), tsconst.OwnName, "tailscaled-env.txt"),
 		}
 	case "linux":
 		if buildfeatures.HasSynology && distro.Get() == distro.Synology {
@@ -658,7 +659,7 @@ func getPlatformEnvFiles() []string {
 			return candidates
 		} else {
 			// Open source / homebrew variable, running tailscaled-on-macOS.
-			return []string{"/etc/tailscale/tailscaled-env.txt"}
+			return []string{"/etc/tailsocks/tailscaled-env.txt"}
 		}
 	}
 	return nil

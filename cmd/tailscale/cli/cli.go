@@ -91,6 +91,8 @@ func CleanUpArgs(args []string) []string {
 
 var localClient = local.Client{
 	Socket: paths.DefaultTailscaledSocket(),
+	// TailSocks: never the official app on macOS.
+	UseSocketOnly: true,
 }
 
 // RunWithContext runs the CLI. The args do not include the binary name.

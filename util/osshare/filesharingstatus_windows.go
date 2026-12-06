@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	sendFileShellKey = `*\shell\tailscale`
+	sendFileShellKey = `*\shell\TailSocks.tailscaled` // TailSocks: every tailscaled deletes it when it ends
 )
 
 var ipnExePath lazy.SyncValue[string] // absolute path of the GUI executable

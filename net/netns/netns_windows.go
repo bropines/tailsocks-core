@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"math/bits"
 	"net/netip"
-	"strings"
 	"syscall"
 
 	"golang.org/x/sys/cpu"
@@ -139,7 +138,7 @@ func isTailscaleInterface(ifaceIdx uint32) (bool, error) {
 	}
 
 	result := iface.Type == winipcfg.IfTypePropVirtual &&
-		strings.Contains(iface.Description(), tsconst.WintunInterfaceDesc)
+		tsconst.IsWintunInterfaceDesc(iface.Description())
 	return result, nil
 }
 

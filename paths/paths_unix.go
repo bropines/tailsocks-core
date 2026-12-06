@@ -12,6 +12,7 @@ import (
 	"runtime"
 
 	"golang.org/x/sys/unix"
+	"tailscale.com/tsconst"
 	"tailscale.com/version/distro"
 )
 
@@ -30,7 +31,7 @@ func statePath() string {
 	case "freebsd", "openbsd":
 		return "/var/db/tailscale/tailscaled.state"
 	case "darwin":
-		return "/Library/Tailscale/tailscaled.state"
+		return "/Library/TailSocks/tailscaled.state"
 	case "aix":
 		return "/var/tailscale/tailscaled.state"
 	default:
@@ -61,6 +62,9 @@ func stateFileUnix() string {
 	}
 
 	// For non-root users, fall back to $XDG_DATA_HOME/tailscale/*.
+	if runtime.GOOS == "darwin" {
+		return filepath.Join(xdgDataHome(), "tailsocks", "tailscaled.state")
+	}
 	return filepath.Join(xdgDataHome(), "tailscale", "tailscaled.state")
 }
 
@@ -72,7 +76,7 @@ func xdgDataHome() string {
 }
 
 func ensureStateDirPermsUnix(dir string) error {
-	if filepath.Base(dir) != "tailscale" {
+	if !tsconst.IsStateDirName(filepath.Base(dir)) {
 		return nil
 	}
 	fi, err := os.Stat(dir)

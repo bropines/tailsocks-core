@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"tailscale.com/syncs"
+	"tailscale.com/tsconst"
 	"tailscale.com/version/distro"
 )
 
@@ -36,7 +37,7 @@ func IsWindowsProtectedPipe(path string) bool {
 
 // WindowsDevTailscaledSocket returns the named pipe that a tailscaled started
 // by the current user with --windows-mode=dev listens on by default:
-// \\.\pipe\tailscale-<SID>, with the user's SID rather than their name, which
+// \\.\pipe\tailsocks-tailscaled-<SID>, with the user's SID rather than their name, which
 // need not be unique once local and domain accounts are in play. It returns
 // "" on other platforms or if the current user is unknown.
 func WindowsDevTailscaledSocket() string {
@@ -47,17 +48,17 @@ func WindowsDevTailscaledSocket() string {
 	if err != nil {
 		return ""
 	}
-	return `\\.\pipe\tailscale-` + u.Uid
+	return `\\.\pipe\tailsocks-tailscaled-` + u.Uid
 }
 
 // DefaultTailscaledSocket returns the path to the tailscaled Unix socket
 // or the empty string if there's no reasonable default.
 func DefaultTailscaledSocket() string {
 	if runtime.GOOS == "windows" {
-		return WindowsProtectedPipePrefix + `Tailscale\tailscaled`
+		return WindowsProtectedPipePrefix + tsconst.OwnName + `\tailscaled`
 	}
 	if runtime.GOOS == "darwin" {
-		return "/var/run/tailscaled.socket"
+		return "/var/run/tailsocks-tailscaled.socket"
 	}
 	if runtime.GOOS == "plan9" {
 		return "/srv/tailscaled.sock"
@@ -105,7 +106,7 @@ func DefaultTailscaledStateFile() string {
 		return f()
 	}
 	if runtime.GOOS == "windows" {
-		return filepath.Join(os.Getenv("ProgramData"), "Tailscale", "server-state.conf")
+		return filepath.Join(os.Getenv("ProgramData"), tsconst.OwnName, "server-state.conf")
 	}
 	return ""
 }
@@ -157,7 +158,7 @@ func MkStateDir(dirPath string) error {
 // It is only called on Windows.
 func LegacyStateFilePath() string {
 	if runtime.GOOS == "windows" {
-		return filepath.Join(os.Getenv("LocalAppData"), "Tailscale", "server-state.conf")
+		return filepath.Join(os.Getenv("LocalAppData"), tsconst.OwnName, "server-state.conf")
 	}
 	return ""
 }

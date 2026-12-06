@@ -188,11 +188,11 @@ func (m *windowsManager) setSplitDNS(resolvers []netip.Addr, domains []dnsname.F
 func setTailscaleHosts(logf logger.Logf, prevHostsFile []byte, hosts []*HostEntry) ([]byte, error) {
 	sc := bufio.NewScanner(bytes.NewReader(prevHostsFile))
 	const (
-		header = "# TailscaleHostsSectionStart"
-		footer = "# TailscaleHostsSectionEnd"
+		header = "# TailSocksHostsSectionStart"
+		footer = "# TailSocksHostsSectionEnd"
 	)
 	comments := []string{
-		"# This section contains MagicDNS entries for Tailscale.",
+		"# This section contains MagicDNS entries for TailSocks.",
 		"# Do not edit this section manually.",
 	}
 

@@ -4,7 +4,6 @@
 package netns
 
 import (
-	"strings"
 	"testing"
 
 	"golang.org/x/sys/windows"
@@ -106,7 +105,7 @@ func tailscaleInterfaceIndex() (idx uint32, found bool, err error) {
 		if iface.IfType != winipcfg.IfTypePropVirtual {
 			continue
 		}
-		if strings.Contains(iface.Description(), tsconst.WintunInterfaceDesc) {
+		if tsconst.IsWintunInterfaceDesc(iface.Description()) {
 			return iface.IfIndex, true, nil
 		}
 	}

@@ -120,7 +120,7 @@ func notTailscaleInterface(iface *winipcfg.IPAdapterAddresses) bool {
 		return true
 	}
 	desc := iface.Description()
-	return !(strings.Contains(desc, tsconst.WintunInterfaceDesc) ||
+	return !(tsconst.IsWintunInterfaceDesc(desc) ||
 		strings.Contains(desc, tsconst.WintunInterfaceDesc0_14))
 }
 

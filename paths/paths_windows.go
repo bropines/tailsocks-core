@@ -6,9 +6,9 @@ package paths
 import (
 	"os"
 	"path/filepath"
-	"strings"
 
 	"golang.org/x/sys/windows"
+	"tailscale.com/tsconst"
 	"tailscale.com/util/winutil"
 )
 
@@ -38,7 +38,7 @@ func ensureStateDirPermsWindows(dirPath string) error {
 	if !fi.IsDir() {
 		return os.ErrInvalid
 	}
-	if strings.ToLower(filepath.Base(dirPath)) != "tailscale" {
+	if !tsconst.IsStateDirName(filepath.Base(dirPath)) {
 		return nil
 	}
 
