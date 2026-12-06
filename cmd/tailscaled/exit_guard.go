@@ -10,6 +10,8 @@ package main
 //	TS_EXIT_GUARD_ALLOW=…  networks that are dialed directly, comma-separated; see
 //	                       net/tsdial/exit_allow.go. If one is wrong, tailscaled
 //	                       does not start
+//	TS_EXIT_GUARD_SEARCH=1 the system's search domains are also added to public
+//	                       names that may be asked directly
 //
 // In Root Mode, whose kernel TUN carries the apps' traffic past every dial, it
 // also keeps unreachable routes under the exit node's (net/exitblock).
@@ -74,6 +76,7 @@ func newExitGuard(logf logger.Logf, sys *tsd.System) (*tsdial.ExitGuard, error) 
 		DirectDNS:  os.Getenv("TS_EXIT_GUARD_DNS") == "1",
 		Resolvers:  exitGuardResolvers(os.Getenv("TS_DNS_FALLBACK")),
 	}
+	g.SearchDomains = os.Getenv("TS_EXIT_GUARD_SEARCH") == "1"
 	g.OnDirectDNS = directDNSWarning(logf, sys)
 	g.OnClose = func(n int) {
 		logf("exit node kill switch: closed %d direct connection(s) that are no longer allowed", n)
