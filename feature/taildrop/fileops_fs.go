@@ -1,6 +1,6 @@
 // Copyright (c) Tailscale Inc & contributors
 // SPDX-License-Identifier: BSD-3-Clause
-//go:build !android
+// TailSocks: built on Android too; the app has no JNI file provider.
 
 package taildrop
 
@@ -133,6 +133,11 @@ func (f fsFileOps) Rename(oldPath, newName string) (newPath string, err error) {
 				return "", err
 			}
 			sumD, err := sha256File(dst)
+			if os.IsNotExist(err) {
+				// TailSocks: whoever receives the files has taken it since
+				// it was seen above, so its name is free again.
+				continue
+			}
 			if err != nil {
 				return "", err
 			}

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -59,6 +60,10 @@ func newExtension(logf logger.Logf, b ipnext.SafeBackend) (ipnext.Extension, err
 		logf:       logger.WithPrefix(logf, "taildrop: "),
 	}
 	e.setPlatformDefaultDirectFileRoot()
+	// TailSocks: the app names the directory received files land in.
+	if dir := os.Getenv("TS_TAILDROP_DIR"); dir != "" {
+		e.SetDirectFileRoot(dir)
+	}
 	return e, nil
 }
 
@@ -359,7 +364,7 @@ func (e *Extension) FileTargets() ([]*apitype.FileTarget, error) {
 	}
 	nb := e.nodeBackend()
 	peers := nb.AppendMatchingPeers(nil, func(p tailcfg.NodeView) bool {
-		if !p.Valid() || p.Hostinfo().OS() == "tvOS" {
+		if !p.Valid() || isTVOS(p) {
 			return false
 		}
 		if self == p.User() {
@@ -387,6 +392,13 @@ func (e *Extension) FileTargets() ([]*apitype.FileTarget, error) {
 	return ret, nil
 }
 
+// isTVOS reports whether p runs tvOS. A peer may come without Hostinfo, and
+// its OS would panic then. (TailSocks)
+func isTVOS(p tailcfg.NodeView) bool {
+	hi := p.Hostinfo()
+	return hi.Valid() && hi.OS() == "tvOS"
+}
+
 func (e *Extension) taildropTargetStatus(p tailcfg.NodeView, nb ipnext.NodeBackend) ipnstate.TaildropTargetStatus {
 	e.mu.Lock()
 	st := e.backendState
@@ -407,7 +419,7 @@ func (e *Extension) taildropTargetStatus(p tailcfg.NodeView, nb ipnext.NodeBacke
 	if !p.Online().Get() {
 		return ipnstate.TaildropTargetOffline
 	}
-	if p.Hostinfo().OS() == "tvOS" {
+	if isTVOS(p) {
 		return ipnstate.TaildropTargetUnsupportedOS
 	}
 	if selfUID != p.User() {
