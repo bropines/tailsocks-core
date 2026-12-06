@@ -134,7 +134,9 @@ func handlePeerPutWithBackend(h ipnlocal.PeerAPIHandler, ext extensionForPut, w 
 			}
 			offset = ranges[0].Start
 		}
+		stopWatching := watchSender(h) // TailSocks desktop
 		n, err := taildropMgr.PutFile(clientID(fmt.Sprint(id)), baseName, r.Body, offset, r.ContentLength)
+		stopWatching()
 		switch err {
 		case nil:
 			d := ext.Clock().Since(t0).Round(time.Second / 10)

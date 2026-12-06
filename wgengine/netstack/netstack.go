@@ -1810,6 +1810,7 @@ func (ns *Impl) acceptTCP(r *tcp.ForwarderRequest) {
 	// request until we're sure that the connection can be handled by this
 	// endpoint. This function sets up the TCP connection and should be
 	// called immediately before a connection is handled.
+	var accepted tcpip.Endpoint // TailSocks desktop: for watchable
 	getConnOrReset := func(opts ...tcpip.SettableSocketOption) *gonet.TCPConn {
 		ep, err := r.CreateEndpoint(&wq)
 		if err != nil {
@@ -1817,6 +1818,7 @@ func (ns *Impl) acceptTCP(r *tcp.ForwarderRequest) {
 			r.Complete(true) // sends a RST
 			return nil
 		}
+		accepted = ep
 		r.Complete(false)
 		for _, opt := range opts {
 			ep.SetSockOpt(opt)
@@ -1887,7 +1889,7 @@ func (ns *Impl) acceptTCP(r *tcp.ForwarderRequest) {
 			if c == nil {
 				return
 			}
-			handler(c)
+			handler(ns.watchable(c, accepted, dstAddrPort)) // TailSocks desktop
 			return
 		}
 	}
