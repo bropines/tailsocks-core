@@ -27,6 +27,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -74,6 +75,9 @@ func init() {
 // node's own addresses where it otherwise leaves them to the host. Called by
 // newNetstack once ProcessLocalIPs is set, before Start.
 func forwardRemoteManagement(logf logger.Logf, ns *netstack.Impl) {
+	if runtime.GOOS != "android" {
+		return // there is none on a computer; see desktop_reach.go
+	}
 	f := newRemoteForwarder(logf, args.socketpath, ns.ProcessLocalIPs)
 	if f == nil {
 		return

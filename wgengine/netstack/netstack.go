@@ -277,6 +277,8 @@ type Impl struct {
 	// This is currently only used in tests.
 	forwardDialFunc netx.DialFunc
 
+	flows *forwardedFlows // TailSocks Desktop: nil without EndClosedFlows
+
 	// forwardInFlightPerClientDropped is a metric that tracks how many
 	// in-flight TCP forward requests were dropped due to the per-client
 	// limit.
@@ -2027,6 +2029,12 @@ func (ns *Impl) forwardTCP(getClient func(...tcpip.SettableSocketOption) *gonet.
 		return
 	}
 	defer client.Close()
+	if isLocal { // TailSocks Desktop: see tailsocks_flows.go
+		defer ns.flows.enter(ipproto.TCP, dialAddr.Port(), func() {
+			backend.Close()
+			client.Close()
+		})()
+	}
 
 	// As of 2025-07-03, backend is always either a net.TCPConn
 	// from stdDialer.DialContext (which has the requisite functions),
@@ -2347,7 +2355,9 @@ func (ns *Impl) forwardUDP(client *gonet.UDPConn, clientAddr, dstAddr netip.Addr
 		// wait a few seconds (or zero, really)
 		idleTimeout = 30 * time.Second
 	}
-	extend := afterIdle(idleTimeout, func() { // TailSocks: once
+	// TailSocks Desktop: once, also when the flow ends before it is idle. See
+	// afterIdle for why, and tailsocks_flows.go for who else ends it.
+	end := sync.OnceFunc(func() {
 		if isLocal {
 			ns.pm.UnregisterIPPortIdentity("udp", backendLocalIPPort)
 		}
@@ -2356,6 +2366,13 @@ func (ns *Impl) forwardUDP(client *gonet.UDPConn, clientAddr, dstAddr netip.Addr
 		client.Close()
 		backendConn.Close()
 	})
+	extend := afterIdle(idleTimeout, end) // TailSocks: once
+	if isLocal && ns.flows != nil {       // TailSocks Desktop: see tailsocks_flows.go
+		defer ns.flows.enter(ipproto.UDP, port, end)()
+		// One direction is done when this function returns. The other could
+		// still pass on one more packet, and nothing would watch it.
+		defer end()
+	}
 	startPacketCopy(ctx, cancel, client, net.UDPAddrFromAddrPort(clientAddr), backendConn, ns.logf, extend)
 	startPacketCopy(ctx, cancel, backendConn, backendRemoteAddr, client, ns.logf, extend)
 	if isLocal {

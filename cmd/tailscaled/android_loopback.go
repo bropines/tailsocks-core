@@ -53,6 +53,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -60,6 +61,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"tailscale.com/health"
 	"tailscale.com/types/ipproto"
 	"tailscale.com/types/logger"
 	"tailscale.com/wgengine/netstack"
@@ -136,6 +138,8 @@ func (p *reachPolicy) String() string {
 		return q.String() + "; the SOCKS5 proxy takes UDP from any peer"
 	}
 	switch {
+	case p.failsafe != "" && p.strict: // desktop_reach.go
+		return p.failsafe + "; every local port is closed to the tailnet"
 	case p.failsafe != "":
 		return fmt.Sprintf("%s; default mode, closed to the tailnet on this node's addresses: %v (the app's own listeners at their default ports)", p.failsafe, p.closed)
 	case p.strict && len(p.open) == 0:
@@ -155,6 +159,9 @@ type loopbackAllow struct {
 	file   string           // "" without a socket path: the fail-safe for good
 	remote *remoteForwarder // nil without a socket path
 
+	desktop    bool             // see desktop_reach.go
+	onFailsafe func(why string) // nil, or called for each read that fails
+
 	policy  atomic.Pointer[reachPolicy] // nil before the first read
 	readAt  atomic.Int64                // freshNow of the start of the last read; 0 before the first
 	reading sync.Mutex                  // held for a read
@@ -162,8 +169,14 @@ type loopbackAllow struct {
 
 // guardLoopback closes netstack's road to localhost down to the app's
 // policy. Called by newNetstack after forwardRemoteManagement, before Start.
-func guardLoopback(logf logger.Logf, ns *netstack.Impl) {
-	a := newLoopbackAllow(logf, args.socketpath, remoteForward.Load())
+func guardLoopback(logf logger.Logf, ns *netstack.Impl, ht *health.Tracker) {
+	var a *loopbackAllow
+	if runtime.GOOS == "android" {
+		a = newLoopbackAllow(logf, args.socketpath, remoteForward.Load())
+	} else {
+		a = newDesktopReach(logf, os.Getenv("TS_TAILNET_REACH_FILE"), ht)
+		ns.EndClosedFlows(logf, a.allow, a.closes)
+	}
 	ns.GuardLoopback(a.allow)
 	// The proxies ask the same policy about their own port: see proxy_reach.go.
 	reach := func(port uint16) bool { return a.allow(ipproto.TCP, port) }
@@ -188,7 +201,7 @@ func newLoopbackAllow(logf logger.Logf, socketPath string, remote *remoteForward
 // allow is the guard's question: may a peer's flow to this port of the node
 // reach localhost?
 func (a *loopbackAllow) allow(proto ipproto.Proto, port uint16) bool {
-	if proto == ipproto.TCP && port == remoteManagementPort {
+	if !a.desktop && proto == ipproto.TCP && port == remoteManagementPort {
 		return a.remote != nil && a.remote.keeps(port)
 	}
 	return a.current().allows(reachPort{proto, port})
@@ -219,10 +232,16 @@ func (a *loopbackAllow) readLocked() *reachPolicy {
 	if old == nil || !old.equal(p) {
 		a.logf("tailnet: %v", p)
 	}
+	if p.failsafe != "" && a.onFailsafe != nil {
+		a.onFailsafe(p.failsafe)
+	}
 	return p
 }
 
 func (a *loopbackAllow) load() *reachPolicy {
+	if a.desktop {
+		return a.loadDesktop()
+	}
 	if a.file == "" {
 		return failsafe("no socket path, no policy")
 	}

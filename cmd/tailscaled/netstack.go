@@ -52,7 +52,7 @@ func newNetstack(logf logger.Logf, sys *tsd.System, onlyNetstack bool) (tsd.Nets
 	forwardRemoteManagement(logf, ns)
 	// TailSocks: and what it hands to localhost is only what the app opened;
 	// see android_loopback.go.
-	guardLoopback(logf, ns)
+	guardLoopback(logf, ns, sys.HealthTracker.Get())
 	// TailSocks: and on Android's VPN, transparent mode; see android_vpn_egress.go.
 	attachAndroidVPNEgress(logf, ns)
 	// TailSocks: Taildrive for the app on a unix socket; see android_drive.go.
