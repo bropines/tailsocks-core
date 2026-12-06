@@ -46,6 +46,7 @@ type Client struct {
 	host      string // the host part of serverURL
 	httpPort  string // the default port to dial
 	httpsPort string // the fallback Noise-over-https port or empty if none
+	plainHTTP bool   // TailSocks: the server URL is http://; see controlhttp.Dialer.PlainHTTP
 
 	// mu protects the following
 	mu       sync.Mutex
@@ -160,6 +161,7 @@ func NewClient(opts ClientOpts) (*Client, error) {
 		host:      u.Hostname(),
 		httpPort:  httpPort,
 		httpsPort: httpsPort,
+		plainHTTP: u.Scheme == "http",
 		logf:      logf,
 	}
 
@@ -248,6 +250,7 @@ func (nc *Client) dial(ctx context.Context) (*Conn, error) {
 		Hostname:        nc.host,
 		HTTPPort:        nc.httpPort,
 		HTTPSPort:       cmp.Or(nc.httpsPort, controlhttp.NoPort),
+		PlainHTTP:       nc.plainHTTP,
 		MachineKey:      nc.opts.PrivKey,
 		ControlKey:      nc.opts.ServerPubKey,
 		ProtocolVersion: cmp.Or(nc.opts.ProtocolVersion, uint16(tailcfg.CurrentCapabilityVersion)),

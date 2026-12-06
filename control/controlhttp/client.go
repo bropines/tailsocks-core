@@ -184,6 +184,9 @@ var forceNoise443 = envknob.RegisterBool("TS_FORCE_NOISE_443")
 // use HTTPS connections as its underlay connection (double crypto). This can
 // be necessary when networks or middle boxes are messing with port 80.
 func (d *Dialer) forceNoise443() bool {
+	if d.PlainHTTP {
+		return false // TailSocks: port 443 stays the fallback
+	}
 	if runtime.GOOS == "plan9" {
 		// For running demos of Plan 9 in a browser with network relays,
 		// we want to minimize the number of connections we're making.
@@ -321,6 +324,9 @@ func (a *Dialer) dialHostOpt(ctx context.Context, optAddr netip.Addr, optACEHost
 				// Connecting over plain HTTP failed; assume it's an HTTP proxy
 				// being difficult and see if we can get through over HTTPS.
 				err80 = res.err
+				if u443 == nil { // TailSocks: there is nothing else to wait for
+					return nil, fmt.Errorf("connection attempt failed (HTTP: %w; no HTTPS port to try)", err80)
+				}
 				// Stop the fallback timer and run it immediately. We don't use
 				// Timer.Reset(0) here because on AfterFuncs, that can run it
 				// again.
