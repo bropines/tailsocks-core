@@ -7102,7 +7102,13 @@ func (b *LocalBackend) ShouldRunSSH() bool { return b.sshAtomicBool.Load() && en
 // ShouldRunWebClient reports whether the web client is being run
 // within this tailscaled instance. ShouldRunWebClient is safe to
 // call regardless of whether b.mu is held or not.
-func (b *LocalBackend) ShouldRunWebClient() bool { return b.webClientAtomicBool.Load() }
+//
+// TailSocks desktop: never in a build without it. Its stub only returns an
+// error and leaves the connection open, so http://100.100.100.100 would hang
+// if the user's preferences want the web client.
+func (b *LocalBackend) ShouldRunWebClient() bool {
+	return buildfeatures.HasWebClient && b.webClientAtomicBool.Load()
+}
 
 // ShouldExposeRemoteWebClient reports whether the web client should
 // accept connections via [tailscale IP]:5252 in addition to the default
