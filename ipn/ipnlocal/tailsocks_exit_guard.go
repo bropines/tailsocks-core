@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"tailscale.com/envknob"
 	"tailscale.com/ipn"
 	"tailscale.com/net/tsaddr"
 	"tailscale.com/net/tsdial"
@@ -22,10 +23,19 @@ func prefsSelectExitNode(p ipn.PrefsView) bool {
 
 // updateExitGuardLocked passes the selection in p on. b.mu must be held.
 func (b *LocalBackend) updateExitGuardLocked(p ipn.PrefsView) {
-	if b.dialer == nil {
+	if b.dialer == nil || b.idleWithoutProfileLocked() {
 		return
 	}
 	b.dialer.ExitGuard.SetPrefs(prefsSelectExitNode(p), p.Valid() && p.ExitNodeAllowLANAccess())
+}
+
+// idleWithoutProfileLocked reports whether the empty profile says nothing
+// about what the person selected. On Windows tailscaled switches to it when
+// the last client leaves without Unattended, and starts with it. The guard
+// then keeps its state, which at start is "unknown" and refuses. b.mu must be
+// held.
+func (b *LocalBackend) idleWithoutProfileLocked() bool {
+	return envknob.GOOS() == "windows" && b.currentUser == nil && b.pm.CurrentProfile().ID() == ""
 }
 
 // exitGuardPrefsEdited tells the guard that a client set the exit node.
