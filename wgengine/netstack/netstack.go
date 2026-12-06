@@ -221,6 +221,17 @@ type Impl struct {
 	// It can only be set before calling Start.
 	ProcessSubnets bool
 
+	// localEgress is TailSocks's transparent mode; see local_egress.go.
+	localEgress atomic.Bool
+
+	// ProcessLocalTCPPort, if non-nil, reports whether netstack should
+	// handle incoming TCP traffic directed at the given port of the
+	// Node.Addresses (local IPs) when ProcessLocalIPs is false. Such a
+	// connection gets the default forwarding behavior: to that port on
+	// localhost, with the peer registered in the proxy map.
+	// It can only be set before calling Start.
+	ProcessLocalTCPPort func(port uint16) bool
+
 	ipstack   *stack.Stack
 	linkEP    *linkEndpoint
 	tundev    *tstun.Wrapper
@@ -868,6 +879,13 @@ func (ns *Impl) handleLocalPackets(p *packet.Parsed, t *tstun.Wrapper, gro *gro.
 		return filter.DropSilently, gro
 	}
 
+	// TailSocks: transparent mode ends the host's traffic for the internet
+	// here and dials it from this process; see local_egress.go.
+	if ns.isLocalEgress(p) {
+		gro = ns.linkEP.gro(p, gro)
+		return filter.DropSilently, gro
+	}
+
 	// Determine if we care about this local packet.
 	dst := p.Dst.Addr()
 	serviceName, isVIPServiceIP := ns.atomicIPVIPServiceMap.Load()[dst]
@@ -970,6 +988,21 @@ func (ns *Impl) handleLocalPackets(p *packet.Parsed, t *tstun.Wrapper, gro *gro.
 }
 
 func (ns *Impl) DialContextTCP(ctx context.Context, ipp netip.AddrPort) (*gonet.TCPConn, error) {
+	var localAddr netip.Addr
+	isIPv6 := ipp.Addr().Is6()
+	for _, protocolAddr := range ns.ipstack.AllAddresses()[nicID] {
+		ap := protocolAddr.AddressWithPrefix
+		ip := netaddrIPFromNetstackIP(ap.Address)
+		if ip.IsValid() && ip.Is6() == isIPv6 && ns.isLocalIP(ip) {
+			localAddr = ip
+			break
+		}
+	}
+
+	if localAddr.IsValid() {
+		return ns.DialContextTCPWithBind(ctx, localAddr, ipp)
+	}
+
 	remoteAddress := tcpip.FullAddress{
 		NIC:  nicID,
 		Addr: tcpip.AddrFromSlice(ipp.Addr().AsSlice()),
@@ -1007,6 +1040,21 @@ func (ns *Impl) DialContextTCPWithBind(ctx context.Context, localAddr netip.Addr
 }
 
 func (ns *Impl) DialContextUDP(ctx context.Context, ipp netip.AddrPort) (*gonet.UDPConn, error) {
+	var localAddr netip.Addr
+	isIPv6 := ipp.Addr().Is6()
+	for _, protocolAddr := range ns.ipstack.AllAddresses()[nicID] {
+		ap := protocolAddr.AddressWithPrefix
+		ip := netaddrIPFromNetstackIP(ap.Address)
+		if ip.IsValid() && ip.Is6() == isIPv6 && ns.isLocalIP(ip) {
+			localAddr = ip
+			break
+		}
+	}
+
+	if localAddr.IsValid() {
+		return ns.DialContextUDPWithBind(ctx, localAddr, ipp)
+	}
+
 	remoteAddress := &tcpip.FullAddress{
 		NIC:  nicID,
 		Addr: tcpip.AddrFromSlice(ipp.Addr().AsSlice()),
@@ -1045,11 +1093,23 @@ func (ns *Impl) DialContextUDPWithBind(ctx context.Context, localAddr netip.Addr
 }
 
 // outboundQueueForPacket is the [outboundQueueRouter] used by [linkEndpoint].
+//
+// TailSocks: with a fake TUN (userspace networking) there is no host to send
+// to — fakeTUN's Write is a no-op — so a packet from or to an address netstack
+// owns, which upstream earmarks for the host (MagicDNS and the Taildrive/
+// service IPs answered locally), is delivered back into gVisor instead.
 func (ns *Impl) outboundQueueForPacket(pkt *stack.PacketBuffer) outboundQueue {
+	fakeTUN := ns.tundev != nil && ns.tundev.IsFakeTUN()
+	var src, dst netip.Addr
+	if fakeTUN {
+		src, dst = packetAddrs(pkt)
+	}
 	switch {
-	case ns.shouldSendToHost(pkt):
+	case !fakeTUN && ns.CheckLocalTransportEndpoints && ns.isOwnServiceFlow(pkt):
+		return outboundLoopback
+	case ns.shouldSendToHost(pkt) && !(fakeTUN && (ns.isLocalToNetstack(src) || ns.isLocalToNetstack(dst))):
 		return outboundToHost
-	case ns.isSelfDst(pkt):
+	case ns.isSelfDst(pkt) || (fakeTUN && ns.isLocalToNetstack(dst)):
 		// Self-addressed packet: deliver back into gVisor directly
 		// via the link endpoint's dispatcher, but only if the packet is not
 		// earmarked for the host. Neither the inbound path (fakeTUN Write is a
@@ -1059,6 +1119,76 @@ func (ns *Impl) outboundQueueForPacket(pkt *stack.PacketBuffer) outboundQueue {
 	default:
 		return outboundToWireGuard
 	}
+}
+
+// isOwnServiceFlow reports whether pkt belongs to a connection netstack opened
+// itself to an address it serves, with a real TUN beneath it.
+//
+// TailSocks android-vpn: the daemon's UID is outside the VPN, so it dials the
+// service IP through netstack — the SOCKS5 server's connections to
+// 100.100.100.100, which is how the app reaches Taildrive and MagicDNS. Such a
+// connection begins and ends in gVisor, but upstream sends its packets away:
+// the first, to the service IP, out to WireGuard (injected packets skip the
+// quad-100 intercept), where no peer takes it; the answers, from the service
+// IP to this node's address, to the host, whose kernel knows no such
+// connection and resets it. Both stay in gVisor. An answer to the host's own
+// connection to the service IP still goes to the host: gVisor has no endpoint
+// on the host's side of it.
+func (ns *Impl) isOwnServiceFlow(pkt *stack.PacketBuffer) bool {
+	src, dst := packetAddrs(pkt)
+	switch {
+	case dst == serviceIP || dst == serviceIPv6:
+		return ns.isLocalIP(src)
+	case src == serviceIP || src == serviceIPv6 || ns.isVIPServiceIP(src):
+		return ns.isLocalIP(dst) && ns.hasEndpointForReply(pkt, src, dst)
+	}
+	return false
+}
+
+// hasEndpointForReply reports whether gVisor has an endpoint that pkt, sent
+// from src to dst, is the answer to: one whose local end is pkt's destination.
+func (ns *Impl) hasEndpointForReply(pkt *stack.PacketBuffer, src, dst netip.Addr) bool {
+	var srcPort, dstPort uint16
+	var transProto tcpip.TransportProtocolNumber
+	switch pkt.TransportProtocolNumber {
+	case header.TCPProtocolNumber:
+		h := header.TCP(pkt.TransportHeader().Slice())
+		if len(h) < header.TCPMinimumSize {
+			return false
+		}
+		srcPort, dstPort, transProto = h.SourcePort(), h.DestinationPort(), tcp.ProtocolNumber
+	case header.UDPProtocolNumber:
+		h := header.UDP(pkt.TransportHeader().Slice())
+		if len(h) < header.UDPMinimumSize {
+			return false
+		}
+		srcPort, dstPort, transProto = h.SourcePort(), h.DestinationPort(), udp.ProtocolNumber
+	default:
+		return false
+	}
+	netProto := ipv4.ProtocolNumber
+	if dst.Is6() {
+		netProto = ipv6.ProtocolNumber
+	}
+	id := stack.TransportEndpointID{
+		LocalAddress:  tcpip.AddrFromSlice(dst.AsSlice()),
+		LocalPort:     dstPort,
+		RemoteAddress: tcpip.AddrFromSlice(src.AsSlice()),
+		RemotePort:    srcPort,
+	}
+	return ns.ipstack.FindTransportEndpoint(netProto, transProto, id, nicID) != nil
+}
+
+// packetAddrs returns a packet's source and destination addresses, or zero
+// values for a packet that is neither IPv4 nor IPv6.
+func packetAddrs(pkt *stack.PacketBuffer) (src, dst netip.Addr) {
+	switch v := pkt.Network().(type) {
+	case header.IPv4:
+		return netip.AddrFrom4(v.SourceAddress().As4()), netip.AddrFrom4(v.DestinationAddress().As4())
+	case header.IPv6:
+		return netip.AddrFrom16(v.SourceAddress().As16()), netip.AddrFrom16(v.DestinationAddress().As16())
+	}
+	return netip.Addr{}, netip.Addr{}
 }
 
 // injectToWireGuard reads packets from the [outboundToWireGuard] [linkEndpoint]
@@ -1171,6 +1301,12 @@ func (ns *Impl) injectLoopback() {
 // return true. It will return false if the packet should be sent outbound, for
 // transit via WireGuard to another Tailscale node.
 func (ns *Impl) shouldSendToHost(pkt *stack.PacketBuffer) bool {
+	// TailSocks: transparent mode's replies go back to the host; see
+	// local_egress.go.
+	if ns.isLocalEgressReply(pkt) {
+		return true
+	}
+
 	// Determine if the packet is from a service IP (100.100.100.100 or the
 	// IPv6 variant), in which case it needs to go back into the machine's
 	// network (inbound) instead of out.
@@ -1255,6 +1391,12 @@ func (ns *Impl) isSelfDst(pkt *stack.PacketBuffer) bool {
 // node directly (but not a subnet-routed IP).
 func (ns *Impl) isLocalIP(ip netip.Addr) bool {
 	return ns.atomicIsLocalIPFunc.Load()(ip)
+}
+
+// isLocalToNetstack reports whether ip is handled locally by this netstack instance
+// (either as a node local IP, service IP, or VIP service IP).
+func (ns *Impl) isLocalToNetstack(ip netip.Addr) bool {
+	return ns.isLocalIP(ip) || ip == serviceIP || ip == serviceIPv6 || ns.isVIPServiceIP(ip)
 }
 
 // isVIPServiceIP reports whether ip is an IP address that's
@@ -1353,6 +1495,9 @@ func (ns *Impl) shouldProcessInbound(p *packet.Parsed, t *tstun.Wrapper) bool {
 		return true
 	}
 	if ns.ProcessSubnets && !isLocal {
+		return true
+	}
+	if isLocal && p.IPProto == ipproto.TCP && ns.ProcessLocalTCPPort != nil && ns.ProcessLocalTCPPort(p.Dst.Port()) {
 		return true
 	}
 	if isLocal && ns.CheckLocalTransportEndpoints {
@@ -1849,6 +1994,15 @@ func (ns *Impl) forwardTCP(getClient func(...tcpip.SettableSocketOption) *gonet.
 		ns.logf("netstack: could not connect to local backend server at %s: %v", dialAddr.String(), err)
 		return
 	}
+	if ns.dialer != nil && !isLocal && ns.isLocalIP(clientRemoteIP) {
+		// TailSocks: transparent mode's, dialed directly for this device (not
+		// for a peer). It must not outlive an exit node being selected; see
+		// tsdial.ExitGuard.Track.
+		if backend, err = ns.dialer.ExitGuard.Track(backend, dialAddr.Addr()); err != nil {
+			ns.logf("netstack: %v: %v", dialAddr, err)
+			return
+		}
+	}
 	defer backend.Close()
 
 	backendLocalAddr := backend.LocalAddr().(*net.TCPAddr)
@@ -2193,7 +2347,7 @@ func (ns *Impl) forwardUDP(client *gonet.UDPConn, clientAddr, dstAddr netip.Addr
 		// wait a few seconds (or zero, really)
 		idleTimeout = 30 * time.Second
 	}
-	timer := time.AfterFunc(idleTimeout, func() {
+	extend := afterIdle(idleTimeout, func() { // TailSocks: once
 		if isLocal {
 			ns.pm.UnregisterIPPortIdentity("udp", backendLocalIPPort)
 		}
@@ -2202,9 +2356,6 @@ func (ns *Impl) forwardUDP(client *gonet.UDPConn, clientAddr, dstAddr netip.Addr
 		client.Close()
 		backendConn.Close()
 	})
-	extend := func() {
-		timer.Reset(idleTimeout)
-	}
 	startPacketCopy(ctx, cancel, client, net.UDPAddrFromAddrPort(clientAddr), backendConn, ns.logf, extend)
 	startPacketCopy(ctx, cancel, backendConn, backendRemoteAddr, client, ns.logf, extend)
 	if isLocal {
