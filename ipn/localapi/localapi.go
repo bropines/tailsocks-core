@@ -1006,6 +1006,16 @@ func (h *Handler) servePrefs(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
+		cond, err := prefsIf(w, r) // TailSocks
+		if err == nil {
+			err = h.b.CheckPrefsIf(cond)
+		}
+		if err != nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(prefsIfStatus(err, http.StatusBadRequest))
+			json.NewEncoder(w).Encode(resJSON{Error: err.Error()})
+			return
+		}
 		if buildfeatures.HasAppConnectors {
 			if err := h.b.MaybeClearAppConnector(mp); err != nil {
 				w.Header().Set("Content-Type", "application/json")
@@ -1014,11 +1024,10 @@ func (h *Handler) servePrefs(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		var err error
-		prefs, err = h.b.EditPrefsAs(mp, h.Actor)
+		prefs, err = h.b.EditPrefsIfAs(mp, cond, h.Actor)
 		if err != nil {
 			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusBadRequest)
+			w.WriteHeader(prefsIfStatus(err, http.StatusBadRequest))
 			json.NewEncoder(w).Encode(resJSON{Error: err.Error()})
 			return
 		}
@@ -1505,9 +1514,14 @@ func (h *Handler) serveSetUseExitNodeEnabled(w http.ResponseWriter, r *http.Requ
 		http.Error(w, "invalid 'enabled' parameter", http.StatusBadRequest)
 		return
 	}
-	prefs, err := h.b.SetUseExitNodeEnabled(h.Actor, v)
+	cond, err := prefsIf(w, r) // TailSocks
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	prefs, err := h.b.SetUseExitNodeEnabledIf(h.Actor, v, cond)
+	if err != nil {
+		http.Error(w, err.Error(), prefsIfStatus(err, http.StatusInternalServerError))
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")

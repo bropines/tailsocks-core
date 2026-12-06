@@ -5172,7 +5172,11 @@ func checkAdvertiseRoutes(p *ipn.Prefs) error {
 func (b *LocalBackend) SetUseExitNodeEnabled(actor ipnauth.Actor, v bool) (ipn.PrefsView, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	return b.setUseExitNodeEnabledLocked(actor, v)
+}
 
+// b.mu must be held.
+func (b *LocalBackend) setUseExitNodeEnabledLocked(actor ipnauth.Actor, v bool) (ipn.PrefsView, error) {
 	p0 := b.pm.CurrentPrefs()
 	if !buildfeatures.HasUseExitNode {
 		return p0, nil
