@@ -177,7 +177,7 @@ func ProxyFromEnvironment(req *http.Request) (ret *url.URL, _ error) {
 		return nil, nil
 	}
 
-	if sysProxyFromEnv != nil {
+	if sysProxyFromEnv != nil && !noSystemProxy() { // TailSocks
 		u, err := sysProxyFromEnv(req)
 		if u != nil && err == nil {
 			return u, nil
