@@ -150,11 +150,11 @@ type Resolver struct {
 	Logf logger.Logf
 
 	// LastAddress, if non-nil, is told what the ordinary lookups find, and
-	// asked once all of them have failed. Its answer is not cached. TailSocks
-	// desktop; see net/controladdr.
+	// asked once all of them have failed, with the context of the lookup. Its
+	// answer is not cached. TailSocks desktop; see net/controladdr.
 	LastAddress interface {
 		Resolved(host string, ips []netip.Addr)
-		Candidate(host string) (netip.Addr, bool)
+		Candidates(ctx context.Context, host string) []netip.Addr
 	}
 
 	sf singleflight.Group[string, ipRes]
@@ -346,8 +346,8 @@ func (r *Resolver) LookupIP(ctx context.Context, host string) (ip, v6 netip.Addr
 			}
 			r.dlogf("error resolving %q: %v", host, res.Err)
 			if r.LastAddress != nil { // TailSocks desktop
-				if ip, ok := r.LastAddress.Candidate(host); ok {
-					return ip, zaddr, []netip.Addr{ip}, nil
+				if ips := r.LastAddress.Candidates(ctx, host); len(ips) > 0 {
+					return pickStaticIPs(ips)
 				}
 			}
 			return zaddr, zaddr, nil, res.Err

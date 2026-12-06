@@ -38,8 +38,11 @@ func enableControlAddress(g *tsdial.ExitGuard, logf logger.Logf, socket string) 
 }
 
 // serviceBlocks reports whether the service at socket says that its block is
-// on. Everything else, also "unknown", is no.
+// on. Everything else, also "unknown", is no. It also keeps what the status
+// says about the lookup in the network's DNS, see control_lookup.go.
 func serviceBlocks(socket string) (bool, error) {
+	var lookup *lookupStatus
+	defer func() { lastLookupStatus.Store(lookup) }()
 	ctx, cancel := context.WithTimeout(context.Background(), exitGateTimeout)
 	defer cancel()
 	c, err := safesocket.ConnectContext(ctx, socket)
@@ -59,6 +62,7 @@ func serviceBlocks(socket string) (bool, error) {
 		Version int `json:"version"`
 		Status  *struct {
 			Block string `json:"block"`
+			lookupStatus
 		} `json:"status"`
 		Error *struct {
 			Message string `json:"message"`
@@ -72,5 +76,6 @@ func serviceBlocks(socket string) (bool, error) {
 	case resp.Version != 1 || resp.Status == nil:
 		return false, errors.New("the answer has no status that tailscaled knows")
 	}
+	lookup = &resp.Status.lookupStatus
 	return resp.Status.Block == "on", nil
 }

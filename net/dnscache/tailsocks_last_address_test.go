@@ -23,9 +23,12 @@ var (
 
 func (l *lastAddress) Resolved(_ string, ips []netip.Addr) { l.resolved = slices.Clone(ips) }
 
-func (l *lastAddress) Candidate(string) (netip.Addr, bool) {
+func (l *lastAddress) Candidates(context.Context, string) []netip.Addr {
 	l.asked++
-	return lastIP, l.has
+	if !l.has {
+		return nil
+	}
+	return []netip.Addr{lastIP}
 }
 
 // The last address is only for when nothing else has an answer, and it stays

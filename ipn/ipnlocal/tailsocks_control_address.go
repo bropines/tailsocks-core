@@ -13,6 +13,7 @@ import (
 
 	"tailscale.com/ipn"
 	"tailscale.com/net/controladdr"
+	"tailscale.com/net/netmon"
 )
 
 // newControlAddressLocked is for the control client that startLocked makes.
@@ -61,6 +62,15 @@ func (b *LocalBackend) deleteControlAddressLocked(id ipn.ProfileID) {
 	}
 	if err := os.Remove(filepath.Join(dir, controladdr.FileName)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		b.logf("the last address of the control server was not deleted: %v", err)
+	}
+}
+
+// controlAddressLinkChangeLocked: in another network the last address must
+// fail again before its DNS may be asked. RebindLikelyRequired would not do:
+// it is false while the new interface cannot be used yet. b.mu must be held.
+func (b *LocalBackend) controlAddressLinkChangeLocked(delta *netmon.ChangeDelta) {
+	if delta.DefaultInterfaceChanged || delta.InterfaceIPsChanged || delta.AvailableProtocolsChanged || delta.TimeJumped() {
+		b.controlAddress.NetworkChanged()
 	}
 }
 

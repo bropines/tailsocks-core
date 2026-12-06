@@ -1218,6 +1218,7 @@ func (b *LocalBackend) linkChange(delta *netmon.ChangeDelta) {
 	defer b.mu.Unlock()
 
 	b.interfaceState = delta.CurrentState()
+	b.controlAddressLinkChangeLocked(delta) // TailSocks desktop
 
 	b.pauseOrResumeControlClientLocked()
 	prefs := b.pm.CurrentPrefs()

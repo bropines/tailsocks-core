@@ -242,8 +242,12 @@ func (nc *Client) dial(ctx context.Context) (*Conn, error) {
 	// TailSocks desktop: the last address comes after all lookups, and those
 	// alone can take 10 seconds and then 6 times 3 (net/dnscache and
 	// net/dnsfallback).
+	try := nc.opts.ControlAddress.Try()
 	if nc.opts.ControlAddress.Ready() {
 		timeoutSec += 30
+		if try.MayAsk() {
+			timeoutSec += 20 // the service's lookup in the network's DNS
+		}
 	}
 
 	// Be extremely defensive and ensure that the timeout is in the range
@@ -275,11 +279,16 @@ func (nc *Client) dial(ctx context.Context) (*Conn, error) {
 		ExtraRootCAs:    nc.opts.ExtraRootCAs,
 		Clock:           tstime.StdClock{},
 	}
-	clientConn, err := chd.Dial(ctx)
+	clientConn, err := chd.Dial(try.Context(ctx))
+	if err == nil { // TailSocks desktop: before anything is sent
+		if err = try.Connected(clientConn.Conn.RemoteAddr(), nc.opts.ServerPubKey); err != nil {
+			clientConn.Close()
+		}
+	}
 	if err != nil {
+		try.Failed(ctx) // TailSocks desktop
 		return nil, err
 	}
-	nc.opts.ControlAddress.Connected(clientConn.Conn.RemoteAddr(), nc.opts.ServerPubKey) // TailSocks desktop
 
 	nc.mu.Lock()
 

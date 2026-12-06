@@ -681,16 +681,11 @@ func (c *Direct) doLogin(ctx context.Context, opt loginOpt) (mustRegen bool, new
 
 	c.logf("doLogin(regen=%v, hasUrl=%v)", regen, opt.URL != "")
 	if serverKey.IsZero() {
-		keys, err := loadServerPubKeys(ctx, c.httpc, c.serverURL)
+		keys, err := c.fetchServerKeys(ctx) // TailSocks desktop: see tailsocks_control_lookup.go
 		if err != nil && c.interceptedDial != nil && c.interceptedDial.Load() {
 			c.health.SetUnhealthy(macOSScreenTime, nil)
 		} else {
 			c.health.SetHealthy(macOSScreenTime)
-		}
-		if err == nil { // TailSocks desktop: before the key is used for anything
-			if err = c.controlAddress.CheckKey(keys.PublicKey); err != nil {
-				c.httpc.CloseIdleConnections()
-			}
 		}
 		if err != nil {
 			return regen, opt.URL, nil, err

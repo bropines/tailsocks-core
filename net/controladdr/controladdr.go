@@ -81,6 +81,8 @@ type Store struct {
 	proven   bool         // last is from a connection of this Store
 	saved    string       // where last was written
 	failed   bool         // it could not be, and the caller knows
+
+	lookupState // see lookup.go
 }
 
 // New returns nil unless this is turned on and the server is the account's
@@ -93,7 +95,7 @@ func New(serverURL string, logf logger.Logf) *Store {
 	if !ok {
 		return nil
 	}
-	return &Store{url: u, host: host, logf: logf}
+	return &Store{url: u, host: host, logf: logf, lookupState: lookupState{asking: make(chan struct{}, 1)}}
 }
 
 // normalize returns the scheme, the name and the port as one text.
@@ -149,6 +151,7 @@ func (s *Store) Load(path string) {
 	defer s.mu.Unlock()
 	if r.valid(s.url) && !s.last.valid(s.url) {
 		s.last = r
+		s.recordIs(path)
 	}
 }
 
@@ -160,6 +163,7 @@ func (s *Store) Resolved(host string, ips []netip.Addr) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.resolved, s.offered = slices.Clone(ips), false
+	s.beginAnew()
 }
 
 // Connected is called when the server at remote has proved that it has the
@@ -202,16 +206,26 @@ func (s *Store) Ready() bool {
 
 // Candidate is asked for host once every ordinary lookup has failed.
 func (s *Store) Candidate(host string) (netip.Addr, bool) {
+	return s.candidate(host, nil)
+}
+
+// candidate is for the Attempt a, or for none. For one that has ended, also
+// while Blocked took its time, it does nothing: offered counts for the others
+// too.
+func (s *Store) candidate(host string, a *Attempt) (netip.Addr, bool) {
 	r, ok := s.remembered()
-	if !ok || lower(host) != s.host || !Blocked() {
+	if !ok || lower(host) != s.host || a.ended() || !Blocked() {
 		return netip.Addr{}, false
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.last != r {
+	if s.last != r || a.ended() {
 		return netip.Addr{}, false // forgotten meanwhile, or a newer one
 	}
 	s.offered = true
+	if a != nil {
+		a.from, a.last = lastAddress, r
+	}
 	s.logf("controladdr: the control server's name was not found, and the block is on; trying its last address %v", r.Address)
 	return r.Address, true
 }
@@ -255,6 +269,7 @@ func (s *Store) Save(path string) error {
 		return err
 	}
 	s.saved, s.failed = path, false
+	s.recordIs(path)
 	return nil
 }
 
@@ -267,4 +282,6 @@ func (s *Store) Forget() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.last, s.resolved, s.proven, s.saved = record{}, nil, false, ""
+	s.profile = ""
+	s.beginAnew()
 }
