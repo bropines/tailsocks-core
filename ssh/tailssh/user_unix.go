@@ -1,7 +1,7 @@
 // Copyright (c) Tailscale Inc & contributors
 // SPDX-License-Identifier: BSD-3-Clause
 
-//go:build (linux && !android) || (darwin && !ios) || freebsd || openbsd || plan9
+//go:build linux || (darwin && !ios) || freebsd || openbsd || plan9
 
 package tailssh
 
@@ -85,6 +85,9 @@ func defaultPathForUser(u *userMeta) string {
 	}
 	if runtime.GOOS == "plan9" {
 		return "/bin"
+	}
+	if runtime.GOOS == "android" {
+		return osuser.AndroidPath(&u.User)
 	}
 	isRoot := isRootUser(u)
 	switch distro.Get() {

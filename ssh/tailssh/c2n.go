@@ -1,7 +1,7 @@
 // Copyright (c) Tailscale Inc & contributors
 // SPDX-License-Identifier: BSD-3-Clause
 
-//go:build (linux && !android) || (darwin && !ios) || freebsd || openbsd || plan9
+//go:build linux || (darwin && !ios) || freebsd || openbsd || plan9
 
 package tailssh
 
@@ -17,6 +17,7 @@ import (
 	"tailscale.com/ipn/ipnlocal"
 	"tailscale.com/tailcfg"
 	"tailscale.com/util/lineiter"
+	"tailscale.com/util/osuser"
 	"tailscale.com/util/set"
 )
 
@@ -107,6 +108,11 @@ func getSSHUsernames(b *ipnlocal.LocalBackend, req *tailcfg.C2NSSHUsernamesReque
 				continue
 			}
 			add(string(line))
+		}
+	case "android":
+		// Tailsocks: the users util/osuser knows on Android.
+		for _, name := range osuser.AndroidUsernames() {
+			add(name)
 		}
 	default:
 		if hookLocalUsernames != nil {

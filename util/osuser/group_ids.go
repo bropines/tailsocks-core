@@ -23,6 +23,11 @@ func GetGroupIds(user *user.User) ([]string, error) {
 		return nil, nil
 	}
 
+	// Tailsocks: Android's groups live in the platform, not in /etc/group.
+	if runtime.GOOS == "android" {
+		return androidGroupIds(user)
+	}
+
 	if runtime.GOOS != "linux" && runtime.GOOS != "freebsd" {
 		return user.GroupIds()
 	}

@@ -7,7 +7,7 @@
 // and groups to the specified `--uid`, `--gid` and `--groups`, and
 // then launches the requested `--cmd`.
 
-//go:build (linux && !android) || (darwin && !ios) || freebsd || openbsd
+//go:build linux || (darwin && !ios) || freebsd || openbsd
 
 package tailssh
 
@@ -42,6 +42,7 @@ import (
 	"tailscale.com/hostinfo"
 	"tailscale.com/tailcfg/nodecap"
 	"tailscale.com/types/logger"
+	"tailscale.com/util/osuser"
 	"tailscale.com/version/distro"
 )
 
@@ -531,6 +532,20 @@ func handleSFTPInProcess(dlogf logger.Logf, ia incubatorArgs) error {
 		return err
 	}
 
+	if runtime.GOOS == "android" {
+		// Tailsocks: the daemon links bionic through cgo, and bionic's
+		// setuid and setgroups change only the calling thread. The thread
+		// locked above is the user's now; the others are still root, and an
+		// SFTP server running here would write as root wherever its
+		// goroutines land. execve takes the calling thread's credentials,
+		// so the server runs as a process of the user's, all of it.
+		exe, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		return unix.Exec(exe, []string{exe, "be-child", "sftp"}, os.Environ())
+	}
+
 	return serveSFTP()
 }
 
@@ -550,6 +565,14 @@ func shouldAttemptLoginShell(dlogf logger.Logf, ia incubatorArgs) bool {
 	if ia.forceV1Behavior && ia.isSFTP {
 		// v1 behavior did not run SFTP within a login shell.
 		dlogf("Forcing v1 behavior, won't use login shell for SFTP")
+		return false
+	}
+
+	// Tailsocks: Android has no login(1), and its su (Magisk, KernelSU,
+	// APatch) is not util-linux su: it takes other flags and may ask the
+	// root manager. The incubator switches the user itself.
+	if runtime.GOOS == "android" {
+		dlogf("android: switching users in process")
 		return false
 	}
 
@@ -1321,7 +1344,7 @@ func (ss *sshSession) startWithStdPipes(envFile *os.File) (err error) {
 }
 
 func envForUser(u *userMeta) []string {
-	return []string{
+	env := []string{
 		fmt.Sprintf("SHELL=%s", u.LoginShell()),
 		fmt.Sprintf("USER=%s", u.Username),
 		// Some systems require $LOGNAME. Just like OpenSSH sshd, set it to the
@@ -1330,6 +1353,12 @@ func envForUser(u *userMeta) []string {
 		fmt.Sprintf("HOME=%s", u.HomeDir),
 		fmt.Sprintf("PATH=%s", defaultPathForUser(u)),
 	}
+	if runtime.GOOS == "android" {
+		// Tailsocks: what adb shell has (ANDROID_*, BOOTCLASSPATH, …),
+		// without which am, pm and app_process tools do not start.
+		env = append(env, osuser.AndroidEnviron(env)...)
+	}
+	return env
 }
 
 // updateStringInSlice mutates ss to change the first occurrence of a

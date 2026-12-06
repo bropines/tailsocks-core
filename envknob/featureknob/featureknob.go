@@ -7,6 +7,7 @@ package featureknob
 
 import (
 	"errors"
+	"os"
 	"runtime"
 
 	"tailscale.com/envknob"
@@ -30,6 +31,13 @@ func CanRunTailscaleSSH() error {
 		// okay only in tailscaled mode for now.
 		if version.IsSandboxedMacOS() {
 			return errors.New("The Tailscale SSH server does not run in sandboxed Tailscale GUI builds.")
+		}
+	case "android":
+		// Tailsocks: only a daemon running as root (Root Mode) can start a
+		// session as another user; as the app it would log everyone in as
+		// the app itself, inside its sandbox.
+		if os.Geteuid() != 0 {
+			return errors.New("The Tailscale SSH server needs Root Mode on Android.")
 		}
 	case "freebsd", "openbsd", "plan9":
 	default:
