@@ -81,7 +81,11 @@ func newExitGuard(logf logger.Logf, sys *tsd.System) (*tsdial.ExitGuard, error) 
 		Resolvers:  exitGuardResolvers(os.Getenv("TS_DNS_FALLBACK")),
 	}
 	g.SearchDomains = os.Getenv("TS_EXIT_GUARD_SEARCH") == "1"
-	g.BeforeRoutes = os.Getenv("TS_EXIT_GUARD_BEFORE_ROUTES") == "1"
+	// On Android the dialer is not given the routes (resolver.ShouldUseRoutes
+	// wants the user-dial-routes node attribute there), so a dial that Root
+	// Mode's kernel TUN carries could never be found to go into it: it goes out
+	// as before 93, through the system's routes.
+	g.BeforeRoutes = runtime.GOOS == "android" || os.Getenv("TS_EXIT_GUARD_BEFORE_ROUTES") == "1"
 	g.OnDirectDNS = directDNSWarning(logf, sys)
 	g.OnClose = func(n int) {
 		logf("exit node kill switch: closed %d direct connection(s) that are no longer allowed", n)
