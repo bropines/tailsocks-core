@@ -119,6 +119,9 @@ func FromDialer(logf logger.Logf, netMon *netmon.Monitor, d *net.Dialer) Dialer 
 		panic("netns.FromDialer called with nil netMon")
 	}
 	if disabled.Load() {
+		if wrapDialer != nil {
+			return wrapDialer(d)
+		}
 		return d
 	}
 	d.Control = control(logf, netMon)
