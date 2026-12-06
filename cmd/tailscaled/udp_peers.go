@@ -23,14 +23,26 @@ import (
 	"context"
 	"net"
 	"net/netip"
+	"runtime"
 	"strings"
 	"time"
 )
 
 const peerUDPGuard = time.Minute
 
+// udpRelaysOff leaves Android's SOCKS5 UDP as it was before 52: the app's
+// "proxy-udp open" (its switch for the tailnet and the clients' UDP ports)
+// lets the peers through even while the SOCKS5 port is closed to the tailnet,
+// which is the app's default. The desktop's rule that only an open SOCKS5
+// port lets peers in is for its several accounts on one computer. Then no
+// peer's datagram is noted, and guardDial changes nothing either.
+var udpRelaysOff = runtime.GOOS == "android" // a var for the tests
+
 // sender is socks5.Server.UDPSender.
 func (r *udpRelays) sender(client, sender netip.AddrPort) bool {
+	if udpRelaysOff {
+		return proxyUDPSender(client, sender) // see udpRelaysOff
+	}
 	if isPeer("tcp", client) || isPeer("udp", sender) {
 		if !r.openToPeers() {
 			return false
