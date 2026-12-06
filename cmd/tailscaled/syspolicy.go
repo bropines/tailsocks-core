@@ -8,8 +8,6 @@ package main
 import (
 	"flag"
 	"log"
-	"os"
-	"path/filepath"
 	"runtime"
 
 	"tailscale.com/tsconst"
@@ -21,8 +19,8 @@ import (
 var syspolicyFile string
 
 // defaultSyspolicyFile returns the platform-specific default path for the
-// --syspolicy-file flag. On Windows it sits next to the rest of Tailscale's
-// machine state under %ProgramData%\Tailscale. On every other platform
+// --syspolicy-file flag. On Windows it is in %ProgramFiles%\TailSocks, see
+// [tsconst.AdminFile]. On every other platform
 // (Linux, the BSDs, illumos/Solaris, and tailscaled-without-the-GUI on
 // macOS) it uses /etc/tailscale, which is where admin-provided
 // configuration is conventionally placed.
@@ -31,21 +29,18 @@ var syspolicyFile string
 // HKLM registry-based platform store on a per-key basis (with the registry
 // providing fallback values for keys the file does not set), because rsop
 // merges later-registered same-scope sources over earlier ones.
-func defaultSyspolicyFile() string {
-	if runtime.GOOS == "windows" {
-		if pd := os.Getenv("ProgramData"); pd != "" {
-			return filepath.Join(pd, tsconst.OwnName, "syspolicy.json")
-		}
-		return ""
+func defaultSyspolicyFile(goos string) string {
+	if goos == "windows" {
+		return tsconst.AdminFile("syspolicy.json")
 	}
-	if runtime.GOOS == "darwin" {
+	if goos == "darwin" {
 		return "/etc/tailsocks/syspolicy.json"
 	}
 	return "/etc/tailscale/syspolicy.json"
 }
 
 func init() {
-	flag.StringVar(&syspolicyFile, "syspolicy-file", defaultSyspolicyFile(),
+	flag.StringVar(&syspolicyFile, "syspolicy-file", defaultSyspolicyFile(runtime.GOOS),
 		"path to a JSON syspolicy file applied as a device-scope policy source; empty disables")
 	loadSyspolicy.Set(func() {
 		if syspolicyFile == "" {
