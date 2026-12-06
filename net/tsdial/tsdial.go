@@ -78,6 +78,12 @@ type Dialer struct {
 	// If nil, it's not used.
 	NetstackDialUDP func(context.Context, netip.AddrPort) (net.Conn, error)
 
+	// ExitGuard is TailSocks's exit node kill switch, or nil when it is off.
+	// It must be set before the Dialer is used. See exit_guard.go.
+	ExitGuard *ExitGuard
+
+	exitPath atomic.Pointer[func() ExitPath] // TailSocks: or nil; see exit_path.go
+
 	peerClientOnce sync.Once
 	peerClient     *http.Client
 
@@ -97,6 +103,9 @@ type Dialer struct {
 	// implementation is [ipnlocal.LocalBackend.resolveMagicDNS],
 	// installed at construction time. It is read without holding mu.
 	resolveMagicDNS atomic.Pointer[func(hostname, network string) (_ netip.Addr, ok bool)]
+
+	ownDNS   atomic.Pointer[OwnResolver] // TailSocks: see own_dns.go
+	proxyDoH atomic.Pointer[proxyDoH]    // TailSocks: see proxy_doh.go
 
 	mu               syncs.Mutex
 	closed           bool
@@ -421,6 +430,10 @@ func (d *Dialer) resolveAddr(_ context.Context, network, addr string) (netip.Add
 // happy eyeballs across address families. The returned slice is
 // non-empty on a nil-error return.
 func (d *Dialer) userDialResolveAll(ctx context.Context, network, addr string) ([]netip.AddrPort, error) {
+	if ipps := resolveLocalhost(network, addr); ipps != nil {
+		return ipps, nil // TailSocks: before the tailnet's names; see localhost.go
+	}
+
 	d.mu.Lock()
 	exitDNSDoH := d.exitDNSDoHBase
 	d.mu.Unlock()
@@ -445,8 +458,23 @@ func (d *Dialer) userDialResolveAll(ctx context.Context, network, addr string) (
 		return nil, err
 	}
 
+	// TailSocks: no name leaves the device when its connection could not.
+	if err := d.ExitGuard.checkResolve(host); err != nil {
+		return nil, err
+	}
+	if own := d.ownDNS.Load(); own != nil && !d.ExitGuard.asksAllowedResolver(host) {
+		return d.lookupOwn(ctx, *own, network, host, port) // TailSocks
+	}
+
 	var r net.Resolver
-	if buildfeatures.HasUseExitNode && buildfeatures.HasPeerAPIClient && exitDNSDoH != "" {
+	triedPublic := false
+	if dial := d.guardedResolver(host); dial != nil && (exitDNSDoH == "" || !d.ExitGuard.ExitRouteUp()) {
+		// TailSocks: the system's resolver is outside the tunnel. Without the
+		// exit node's route, its own DNS cannot be asked either.
+		triedPublic = true
+		r.PreferGo = true
+		r.Dial = dial
+	} else if buildfeatures.HasUseExitNode && buildfeatures.HasPeerAPIClient && exitDNSDoH != "" {
 		r.PreferGo = true
 		r.Dial = func(ctx context.Context, network, address string) (net.Conn, error) {
 			return &dohConn{
@@ -458,7 +486,7 @@ func (d *Dialer) userDialResolveAll(ctx context.Context, network, addr string) (
 		}
 	}
 
-	ips, err := r.LookupIP(ctx, ipNetOfNetwork(network), host)
+	ips, err := d.lookupWithFallback(ctx, &r, ipNetOfNetwork(network), host, triedPublic)
 	if err != nil {
 		return nil, err
 	}
@@ -606,7 +634,8 @@ func (d *Dialer) UserDial(ctx context.Context, network, addr string) (net.Conn, 
 // dial (netstack, peer dialer, system dialer, or std dialer) based
 // on what kind of address ipp is.
 func (d *Dialer) dialOneUser(ctx context.Context, network string, ipp netip.AddrPort) (net.Conn, error) {
-	if d.UseNetstackForIP != nil && d.UseNetstackForIP(ipp.Addr()) {
+	// TailSocks: an allowed network is not reached through the exit node.
+	if !d.ExitGuard.AllowsDial(ctx, ipp.Addr()) && d.UseNetstackForIP != nil && d.UseNetstackForIP(ipp.Addr()) {
 		if d.NetstackDialTCP == nil || d.NetstackDialUDP == nil {
 			return nil, errors.New("Dialer not initialized correctly")
 		}
@@ -616,6 +645,25 @@ func (d *Dialer) dialOneUser(ctx context.Context, network string, ipp netip.Addr
 		return d.NetstackDialTCP(ctx, ipp)
 	}
 
+	// TailSocks: what follows leaves on the device's own network, unless a
+	// kernel TUN carries it (there is no netstack then, and the guard asks
+	// for the route itself). What is dialed directly, the guard also closes
+	// once an exit node is selected; see ExitGuard.Track.
+	if g := d.ExitGuard; g != nil && (d.UseNetstackForIP != nil || !g.isRouted(ipp.Addr())) {
+		if err := g.checkDirectCtx(ctx, ipp.Addr()); err != nil {
+			return nil, err
+		}
+		c, err := d.dialOneUserDirect(ctx, network, ipp)
+		if err != nil {
+			return nil, err
+		}
+		return g.trackCtx(ctx, c, ipp.Addr())
+	}
+	return d.dialOneUserDirect(ctx, network, ipp)
+}
+
+// dialOneUserDirect is the part of dialOneUser that does not use netstack.
+func (d *Dialer) dialOneUserDirect(ctx context.Context, network string, ipp netip.AddrPort) (net.Conn, error) {
 	if routes := d.routes.Load(); routes != nil {
 		if isTailscaleRoute, _ := routes.Lookup(ipp.Addr()); isTailscaleRoute {
 			return d.getPeerDialer().DialContext(ctx, network, ipp.String())
@@ -669,6 +717,9 @@ func (d *Dialer) UserDialPlan(ctx context.Context, network, addr string) (ipp ne
 	if err != nil {
 		return netip.AddrPort{}, false, err
 	}
+	if d.UseNetstackForIP != nil && d.ExitGuard.allows(ipp.Addr()) {
+		return ipp, false, nil // TailSocks: as in dialOneUser
+	}
 	if d.UseNetstackForIP != nil && d.UseNetstackForIP(ipp.Addr()) {
 		return ipp, true, nil
 	}
@@ -704,6 +755,13 @@ func (d *Dialer) dialPeerAPI(ctx context.Context, network, addr string) (net.Con
 			return nil, errors.New("Dialer not initialized correctly")
 		}
 		return d.NetstackDialTCP(ctx, ipp)
+	}
+	// TailSocks: this is for peers only, so ExitGuard.Allow does not apply: a
+	// stranger may have the address of a peer that is gone.
+	if g := d.ExitGuard; !g.isRouted(ipp.Addr()) {
+		if err := g.checkDirect(ipp.Addr()); err != nil {
+			return nil, err
+		}
 	}
 	return d.getPeerDialer().DialContext(ctx, network, addr)
 }
