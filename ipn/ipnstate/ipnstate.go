@@ -247,6 +247,12 @@ type PeerStatus struct {
 	OS      string // HostInfo.OS
 	UserID  tailcfg.UserID
 
+	// App is HostInfo.App: the program the peer runs, when it names itself
+	// ("tsidp", "k8s-operator"; TailSocks says "tailsocks"). Most clients,
+	// the official ones among them, leave it empty.
+	// Tailsocks: added so the app can tell its own peers apart.
+	App string `json:",omitempty"`
+
 	// AltSharerUserID is the user who shared this node
 	// if it's different than UserID. Otherwise it's zero.
 	AltSharerUserID tailcfg.UserID `json:",omitempty"`
@@ -511,6 +517,9 @@ func (sb *StatusBuilder) AddPeer(peer key.NodePublic, st *PeerStatus) {
 	}
 	if v := st.OS; v != "" {
 		e.OS = st.OS
+	}
+	if v := st.App; v != "" {
+		e.App = v
 	}
 	if v := st.SSH_HostKeys; v != nil {
 		e.SSH_HostKeys = v

@@ -1567,6 +1567,11 @@ func (b *LocalBackend) updateStatusLocked(sb *ipnstate.StatusBuilder) {
 
 	sb.MutateSelfStatus(func(ss *ipnstate.PeerStatus) {
 		ss.OS = version.OS()
+		// Tailsocks: what this node tells the coordinator, which hands it to every
+		// peer; the self node it returns carries only Hostname and Services.
+		if b.hostinfo != nil {
+			ss.App = b.hostinfo.App
+		}
 		ss.Online = b.health.GetInPollNetMap()
 		if nm != nil {
 			ss.InNetworkMap = true
@@ -1648,6 +1653,7 @@ func (b *LocalBackend) populatePeerStatusLocked(sb *ipnstate.StatusBuilder) {
 			HostName:        hostinfo.Hostname(),
 			DNSName:         p.Name(),
 			OS:              hostinfo.OS(),
+			App:             hostinfo.App(), // Tailsocks: which peers run TailSocks
 			LastSeen:        p.LastSeen().Get(),
 			Online:          p.Online().Get(),
 			ShareeNode:      hostinfo.ShareeNode(),
@@ -3232,7 +3238,10 @@ func (b *LocalBackend) startLocked(opts ipn.Options) error {
 	// As of 2026-03-25 we require the envknob set to read a cached netmap, with
 	// the envknob defaulted to true so we can use it as a safety override
 	// during rollout.
-	if envknob.BoolDefaultTrue("TS_USE_CACHED_NETMAP") {
+	// TailSocks: not after a logout that was cut short. The cache is then
+	// still there, and loading it cleared LoggedOut below, as if it were a
+	// login.
+	if !loggedOut && envknob.BoolDefaultTrue("TS_USE_CACHED_NETMAP") {
 		if nm, ok := b.loadDiskCacheLocked(); ok {
 			logf("loaded netmap from disk cache; %d peers", len(nm.Peers))
 
@@ -4609,6 +4618,7 @@ func generateInterceptVIPServicesTCPPortFunc(svcAddrPorts map[netip.Addr]func(ui
 func (b *LocalBackend) setAtomicValuesFromPrefsLocked(p ipn.PrefsView) {
 	b.sshAtomicBool.Store(p.Valid() && p.RunSSH() && envknob.CanSSHD())
 	b.setExposeRemoteWebClientAtomicBoolLocked(p)
+	b.updateExitGuardLocked(p) // TailSocks; see tailsocks_exit_guard.go
 
 	if !p.Valid() {
 		b.containsViaIPFuncAtomic.Store(ipset.FalseContainsIPFunc())
@@ -5507,6 +5517,7 @@ func (b *LocalBackend) editPrefsLocked(actor ipnauth.Actor, mp *ipn.MaskedPrefs)
 		b.logf("EditPrefs check error: %v", err)
 		return ipn.PrefsView{}, err
 	}
+	b.exitGuardPrefsEdited(mp, p1.View()) // TailSocks; also for an edit that changes nothing
 
 	if p1.View().Equals(p0) {
 		return stripKeysFromPrefs(p0), nil
@@ -6246,6 +6257,9 @@ func (b *LocalBackend) setDataPlanePeerRoutes() {
 		}
 	}
 	b.e.SetPeerRoutes(native4, native6, routes)
+	if b.dialer != nil {
+		b.dialer.ExitGuard.TailnetChanged() // TailSocks
+	}
 }
 
 // shouldUseOneCGNATRoute reports whether we should prefer to make one big
@@ -7999,6 +8013,9 @@ func peerCanProxyDNS(p tailcfg.NodeView) bool {
 	}
 	// If p.Cap is not populated (e.g. older control server), then do the old
 	// thing of searching through services.
+	if !p.Hostinfo().Valid() {
+		return false // TailSocks: Services would panic
+	}
 	services := p.Hostinfo().Services()
 	for _, s := range services.All() {
 		if s.Proto == tailcfg.PeerAPIDNS && s.Port >= 1 {
