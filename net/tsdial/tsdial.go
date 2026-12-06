@@ -657,7 +657,19 @@ func (d *Dialer) dialOneUser(ctx context.Context, network string, ipp netip.Addr
 	// kernel TUN carries it (there is no netstack then, and the guard asks
 	// for the route itself). What is dialed directly, the guard also closes
 	// once an exit node is selected; see ExitGuard.Track.
-	if g := d.ExitGuard; g != nil && (d.UseNetstackForIP != nil || !g.isRouted(ipp.Addr())) {
+	g := d.ExitGuard
+	direct := g != nil && (d.UseNetstackForIP != nil || !g.isRouted(ipp.Addr()))
+	if g != nil && !direct && !g.BeforeRoutes && g.Enforcing() {
+		// With a kernel TUN the network map can have a route before the
+		// system does. SystemDial is no substitute: it always goes around
+		// the exit node. The TUN's dial is made here, since another look at
+		// the routes could find different ones.
+		if d.routesIntoTUN(ipp.Addr()) {
+			return d.getPeerDialer().DialContext(ctx, network, ipp.String())
+		}
+		direct = true // the guard still lets an allowed local network through
+	}
+	if direct {
 		if err := g.checkDirectCtx(ctx, ipp.Addr()); err != nil {
 			return nil, err
 		}
@@ -668,6 +680,18 @@ func (d *Dialer) dialOneUser(ctx context.Context, network string, ipp netip.Addr
 		return g.trackCtx(ctx, c, ipp.Addr())
 	}
 	return d.dialOneUserDirect(ctx, network, ipp)
+}
+
+// routesIntoTUN reports whether the routes that were last given to the system
+// lead ip into the TUN. They may be older than the network map. That the
+// system has taken them is not known. (TailSocks)
+func (d *Dialer) routesIntoTUN(ip netip.Addr) bool {
+	routes := d.routes.Load()
+	if routes == nil {
+		return false
+	}
+	into, _ := routes.Lookup(ip.Unmap()) // the guard unmaps it too
+	return into
 }
 
 // dialOneUserDirect is the part of dialOneUser that does not use netstack.

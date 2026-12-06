@@ -134,7 +134,10 @@ func TestTunnelOnly(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var done []string
 			did := func(s string) { done = append(done, s) }
-			g := &ExitGuard{TunnelOnly: !tt.off}
+			// The controls also need BeforeRoutes: without it, what is meant
+			// for the tunnel is refused before its route is there (patch 93).
+			// With the protection on, that option must change nothing.
+			g := &ExitGuard{TunnelOnly: !tt.off, BeforeRoutes: true}
 			g.SetPrefs(!tt.noExitNode, tt.allowLAN)
 			g.SetRoutes(func(netip.Addr) bool { return true }, func() bool { return true })
 			g.SetTailnet(func(netip.Addr) (bool, bool) { return tt.tailnet, true })

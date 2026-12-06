@@ -12,6 +12,10 @@ package main
 //	                       does not start
 //	TS_EXIT_GUARD_SEARCH=1 the system's search domains are also added to public
 //	                       names that may be asked directly
+//	TS_EXIT_GUARD_BEFORE_ROUTES=1
+//	                       with a kernel TUN, tailscaled may dial directly while the
+//	                       system was not given the route. Not for what
+//	                       net/tsdial/tunnel_only.go keeps in the tunnel
 //
 // In Root Mode, whose kernel TUN carries the apps' traffic past every dial, it
 // also keeps unreachable routes under the exit node's (net/exitblock).
@@ -77,6 +81,7 @@ func newExitGuard(logf logger.Logf, sys *tsd.System) (*tsdial.ExitGuard, error) 
 		Resolvers:  exitGuardResolvers(os.Getenv("TS_DNS_FALLBACK")),
 	}
 	g.SearchDomains = os.Getenv("TS_EXIT_GUARD_SEARCH") == "1"
+	g.BeforeRoutes = os.Getenv("TS_EXIT_GUARD_BEFORE_ROUTES") == "1"
 	g.OnDirectDNS = directDNSWarning(logf, sys)
 	g.OnClose = func(n int) {
 		logf("exit node kill switch: closed %d direct connection(s) that are no longer allowed", n)

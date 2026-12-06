@@ -107,6 +107,12 @@ type ExitGuard struct {
 	// before use. Only the desktop app has an option that sets it.
 	SearchDomains bool
 
+	// BeforeRoutes lets a dial that a kernel TUN should carry go out directly
+	// while the system was not given its route; see dialOneUser. It changes
+	// nothing about TunnelOnly, which is asked first. Set before use.
+	// TailSocks desktop.
+	BeforeRoutes bool
+
 	state    atomic.Int32
 	allowLAN atomic.Bool
 	// pending: the app has an exit node selected that the daemon's prefs may
