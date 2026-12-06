@@ -22,6 +22,7 @@ import (
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 	"tailscale.com/hostinfo"
+	"tailscale.com/net/proxyurl"
 	"tailscale.com/syncs"
 	"tailscale.com/types/logger"
 	"tailscale.com/util/clientmetric"
@@ -81,7 +82,7 @@ func proxyFromWinHTTPOrCache(req *http.Request) (*url.URL, error) {
 			cachedProxy.Lock()
 			defer cachedProxy.Unlock()
 			if was, now := fmt.Sprint(cachedProxy.val), fmt.Sprint(res.proxy); was != now {
-				log.Printf("tshttpproxy: winhttp: updating cached proxy setting from %v to %v", was, now)
+				log.Printf("tshttpproxy: winhttp: updating cached proxy setting from %v to %v", proxyurl.ForLog(cachedProxy.val), proxyurl.ForLog(res.proxy))
 			}
 			cachedProxy.val = res.proxy
 			return res.proxy, nil
@@ -115,7 +116,7 @@ func proxyFromWinHTTPOrCache(req *http.Request) (*url.URL, error) {
 		metricErrTimeout.Add(1)
 		cachedProxy.Lock()
 		defer cachedProxy.Unlock()
-		proxyErrorf("tshttpproxy: winhttp: GetProxyForURL(%q): timeout; using cached proxy %v", urlStr, cachedProxy.val)
+		proxyErrorf("tshttpproxy: winhttp: GetProxyForURL(%q): timeout; using cached proxy %v", urlStr, proxyurl.ForLog(cachedProxy.val))
 		return cachedProxy.val, nil
 	}
 }

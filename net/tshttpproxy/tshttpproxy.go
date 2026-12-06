@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"golang.org/x/net/http/httpproxy"
+	"tailscale.com/net/proxyurl"
 	"tailscale.com/util/mak"
 )
 
@@ -159,7 +160,7 @@ func ProxyFromEnvironment(req *http.Request) (ret *url.URL, _ error) {
 		if logMessagePrinted[ss] {
 			return
 		}
-		log.Printf("tshttpproxy: using proxy %q for URL: %q", ss, req.URL.String())
+		log.Printf("tshttpproxy: using proxy %q for URL: %q", proxyurl.ForLog(ret), req.URL.String())
 		mak.Set(&logMessagePrinted, ss, true)
 	}()
 
@@ -217,7 +218,7 @@ func SetTransportGetProxyConnectHeader(tr *http.Transport) {
 	tr.GetProxyConnectHeader = func(ctx context.Context, proxyURL *url.URL, target string) (http.Header, error) {
 		v, err := GetAuthHeader(proxyURL)
 		if err != nil {
-			log.Printf("failed to get proxy Auth header for %v; ignoring: %v", proxyURL, err)
+			log.Printf("failed to get proxy Auth header for %v; ignoring: %v", proxyurl.ForLog(proxyURL), err)
 			return nil, nil
 		}
 		if v == "" {
@@ -227,11 +228,16 @@ func SetTransportGetProxyConnectHeader(tr *http.Transport) {
 	}
 	tr.OnProxyConnectResponse = func(ctx context.Context, proxyURL *url.URL, connectReq *http.Request, res *http.Response) error {
 		auth := connectReq.Header.Get(proxyAuthHeader)
-		const truncLen = 20
-		if len(auth) > truncLen {
-			auth = fmt.Sprintf("%s...(%d total bytes)", auth[:truncLen], len(auth))
+		if auth != "" {
+			// Only the type: the rest is the user name and password, or a
+			// token, and its beginning is already too much.
+			typ, _, ok := strings.Cut(auth, " ")
+			if !ok {
+				typ = "unknown type"
+			}
+			auth = fmt.Sprintf("%s ...(%d total bytes)", typ, len(auth))
 		}
-		log.Printf("tshttpproxy: CONNECT response from %v for target %q (auth %q): %v", proxyURL, connectReq.Host, auth, res.Status)
+		log.Printf("tshttpproxy: CONNECT response from %v for target %q (auth %q): %v", proxyurl.ForLog(proxyURL), connectReq.Host, auth, res.Status)
 		return nil
 	}
 }

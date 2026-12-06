@@ -19,6 +19,7 @@ import (
 	"tailscale.com/feature/buildfeatures"
 	"tailscale.com/hostinfo"
 	"tailscale.com/net/netaddr"
+	"tailscale.com/net/proxyurl"
 	"tailscale.com/net/tsaddr"
 	"tailscale.com/util/mak"
 )
@@ -362,7 +363,7 @@ func (s *State) String() string {
 		sb.WriteString(" expensive")
 	}
 	if s.HTTPProxy != "" {
-		fmt.Fprintf(&sb, " httpproxy=%s", s.HTTPProxy)
+		fmt.Fprintf(&sb, " httpproxy=%s", proxyurl.ForLogString(s.HTTPProxy))
 	}
 	if s.PAC != "" {
 		fmt.Fprintf(&sb, " pac=%s", s.PAC)
@@ -472,7 +473,7 @@ func (s *State) InterfaceDiff(s2 *State) string {
 		diffs = append(diffs, fmt.Sprintf("DefaultRoute: %q->%q", s.DefaultRouteInterface, s2.DefaultRouteInterface))
 	}
 	if s.HTTPProxy != s2.HTTPProxy {
-		diffs = append(diffs, fmt.Sprintf("HTTPProxy: %q->%q", s.HTTPProxy, s2.HTTPProxy))
+		diffs = append(diffs, fmt.Sprintf("HTTPProxy: %q->%q", proxyurl.ForLogString(s.HTTPProxy), proxyurl.ForLogString(s2.HTTPProxy)))
 	}
 	if s.PAC != s2.PAC {
 		diffs = append(diffs, fmt.Sprintf("PAC: %q->%q", s.PAC, s2.PAC))
