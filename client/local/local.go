@@ -131,7 +131,7 @@ func (lc *Client) defaultDialer(ctx context.Context, network, addr string) (net.
 		}
 	}
 	sock := lc.socket()
-	c, err := safesocket.ConnectContext(ctx, sock)
+	c, err := connectFor(runtime.GOOS, sock)(ctx, sock)
 	if runtime.GOOS == "windows" && err != nil && sock == paths.DefaultTailscaledSocket() && errors.Is(err, fs.ErrNotExist) {
 		// Nothing is listening on the default pipe. A tailscaled the
 		// current user started with --windows-mode=dev listens on a
