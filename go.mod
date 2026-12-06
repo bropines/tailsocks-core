@@ -560,3 +560,6 @@ tool (
 	github.com/golangci/golangci-lint/v2/cmd/golangci-lint
 	github.com/stacklok/frizbee
 )
+
+// TailSocks: the copy of wf with an aligned arena, see third_party/wf/README.md.
+replace github.com/tailscale/wf => ./third_party/wf
