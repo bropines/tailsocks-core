@@ -177,6 +177,9 @@ func guardLoopback(logf logger.Logf, ns *netstack.Impl, ht *health.Tracker) {
 	} else {
 		a = reachForMode(ns.ProcessLocalIPs, logf, os.Getenv("TS_TAILNET_REACH_FILE"), ownUDPRelays, ht)
 		ns.EndClosedFlows(logf, a.allow, a.closes)
+		if ns.ProcessLocalIPs {
+			guardHost(ns, a, ht) // see lan_host.go
+		}
 	}
 	ns.GuardLoopback(a.allow)
 	// The proxies ask the same policy about their own port: see proxy_reach.go.

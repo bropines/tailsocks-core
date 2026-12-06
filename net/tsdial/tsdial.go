@@ -642,6 +642,9 @@ func (d *Dialer) UserDial(ctx context.Context, network, addr string) (net.Conn, 
 // dial (netstack, peer dialer, system dialer, or std dialer) based
 // on what kind of address ipp is.
 func (d *Dialer) dialOneUser(ctx context.Context, network string, ipp netip.AddrPort) (net.Conn, error) {
+	if err := checkDial(ctx, network, ipp); err != nil { // TailSocks desktop: see dial_check.go
+		return nil, err
+	}
 	// TailSocks: an allowed network is not reached through the exit node.
 	if !d.ExitGuard.AllowsDial(ctx, ipp.Addr()) && d.UseNetstackForIP != nil && d.UseNetstackForIP(ipp.Addr()) {
 		if d.NetstackDialTCP == nil || d.NetstackDialUDP == nil {

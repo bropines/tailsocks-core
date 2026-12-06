@@ -98,6 +98,9 @@ func newProxyPeers(logf logger.Logf, ln net.Listener) *proxyPeers {
 // and the proxy is closed to the tailnet. Until release is called, c is closed
 // when that happens.
 func (p *proxyPeers) enter(ctx context.Context, c *proxyClient) (_ context.Context, release func(), _ error) {
+	if connFromLAN(c.conn) { // TailSocks desktop: lan_proxy.go has let it in
+		return context.WithValue(ctx, proxyLANKey{}, true), func() {}, nil
+	}
 	peer := c.peer()
 	if !peer.IsValid() {
 		return ctx, func() {}, nil
@@ -178,6 +181,11 @@ func (p *proxyPeers) handler(h http.Handler) http.Handler {
 			return
 		}
 		defer release()
+		if proxyFromLAN(ctx) {
+			// TailSocks desktop: the sites do not learn the client's
+			// address in its own network. Nil stops ReverseProxy.
+			r.Header["X-Forwarded-For"] = nil
+		}
 		h.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
@@ -189,13 +197,18 @@ func (p *proxyPeers) handler(h http.Handler) http.Handler {
 type proxyTransports struct {
 	guards         func(ctx context.Context) bool
 	plain, guarded http.RoundTripper
+	lan            http.RoundTripper // TailSocks desktop: only for the clients of lan_proxy.go
 }
 
 func newProxyTransports(ln net.Listener, dialer *tsdial.Dialer, dial proxyDialFunc) http.RoundTripper {
-	return &proxyTransports{proxyGuards(ln), dialer.ProxyTransport(dial), dialer.ProxyTransport(refuseLoopback(dial))}
+	return &proxyTransports{proxyGuards(ln), dialer.ProxyTransport(dial), dialer.ProxyTransport(refuseLoopback(dial)),
+		dialer.ProxyTransport(lanDial(dial))}
 }
 
 func (t *proxyTransports) RoundTrip(r *http.Request) (*http.Response, error) {
+	if proxyFromLAN(r.Context()) {
+		return t.lan.RoundTrip(r)
+	}
 	if t.guards(r.Context()) {
 		return t.guarded.RoundTrip(r)
 	}

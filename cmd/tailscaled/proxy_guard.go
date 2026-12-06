@@ -53,7 +53,11 @@ func guardProxyDial(ln net.Listener, dial proxyDialFunc) proxyDialFunc {
 		return dial
 	}
 	guarded, guards := refuseLoopback(dial), proxyGuards(ln)
+	lan := lanDial(dial)
 	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if proxyFromLAN(ctx) { // TailSocks desktop: see lan_proxy.go
+			return lan(ctx, network, addr)
+		}
 		if guards(ctx) {
 			return guarded(ctx, network, addr)
 		}

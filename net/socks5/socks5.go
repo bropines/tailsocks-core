@@ -162,6 +162,12 @@ type Server struct {
 	// client learns it; closed is called after the port is closed. After an
 	// error the request fails.
 	OnUDPListen func(client net.Addr, port uint16) (closed func(), err error)
+
+	// UDPListen, if set, opens the port for the UDP ASSOCIATE of client. By
+	// default it is at the address that client's connection came to.
+	// TailSocks desktop: what is open to the local network must be limited to
+	// its interface.
+	UDPListen func(client net.Conn) (net.PacketConn, error)
 }
 
 func (s *Server) dial(ctx context.Context, network, addr string) (net.Conn, error) {
@@ -468,7 +474,12 @@ func (c *Conn) handleUDP() error {
 	if err != nil {
 		return err
 	}
-	clientUDPConn, err := net.ListenPacket("udp", net.JoinHostPort(host, "0"))
+	var clientUDPConn net.PacketConn
+	if f := c.srv.UDPListen; f != nil { // TailSocks desktop
+		clientUDPConn, err = f(c.clientConn)
+	} else {
+		clientUDPConn, err = net.ListenPacket("udp", net.JoinHostPort(host, "0"))
+	}
 	if err != nil {
 		res := errorResponse(generalFailure)
 		buf, _ := res.marshal()

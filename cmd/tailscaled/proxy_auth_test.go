@@ -439,7 +439,7 @@ func TestProxiesReadTheSameVariables(t *testing.T) {
 		}
 		d := tsdial.NewDialer(netmon.NewStatic())
 		d.Logf = func(string, ...any) {}
-		mkProxyStartFunc(ln[0], ln[1])(d.Logf, d)
+		mkProxyStartFunc(ln[0], ln[1], nil)(d.Logf, d)
 
 		for _, c := range []struct {
 			name string

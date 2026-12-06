@@ -6,6 +6,10 @@ package main
 import (
 	"net/netip"
 	"sync/atomic"
+
+	"tailscale.com/health"
+	"tailscale.com/types/ipproto"
+	"tailscale.com/types/key"
 )
 
 // TailSocks: proxyTailnetReach answers whether the tailnet may reach a TCP
@@ -28,6 +32,17 @@ var (
 
 	// proxyOwnAddr answers at which address a peer reaches this node.
 	proxyOwnAddr atomic.Pointer[func(peer netip.Addr) netip.Addr]
+)
+
+// TailSocks Desktop: what lan_proxy.go asks, set only on a computer with
+// userspace networking. proxyPolicyKnown says why the policy is not known, if
+// so. proxyClosed returns which ports belong to TailSocks and are closed by
+// name, or may be. proxyRoute is netstack.Impl.RouteTo.
+var (
+	proxyPolicyKnown atomic.Pointer[func() error]
+	proxyClosed      atomic.Pointer[func() func(proto ipproto.Proto, port uint16) bool]
+	proxyRoute       atomic.Pointer[func(ip netip.Addr) (node key.NodePublic, bits int, self, ok bool)]
+	proxyHealth      atomic.Pointer[health.Tracker]
 )
 
 // proxyUDPSender is the SOCKS5 server's UDPSender: a datagram must come from

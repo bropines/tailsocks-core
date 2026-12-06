@@ -60,6 +60,7 @@ func requireProxyAuth(user, pass string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		got := sha256.Sum256(proxyCredentials(r.Header["Proxy-Authorization"]))
 		if subtle.ConstantTimeCompare(got[:], want[:]) != 1 {
+			lanRefused(w, r) // TailSocks desktop: see lan_http.go
 			w.Header().Set("Proxy-Authenticate", `Basic realm="TailSocks", charset="UTF-8"`)
 			http.Error(w, "this proxy needs a user name and a password", http.StatusProxyAuthRequired)
 			return

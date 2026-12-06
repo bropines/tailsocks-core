@@ -422,6 +422,10 @@ type fakeConn struct {
 	addr string
 }
 
+func (c fakeConn) LocalAddr() net.Addr {
+	return net.TCPAddrFromAddrPort(netip.MustParseAddrPort("127.0.0.1:48115"))
+}
+
 func (c fakeConn) RemoteAddr() net.Addr {
 	return net.TCPAddrFromAddrPort(netip.MustParseAddrPort(c.addr))
 }
