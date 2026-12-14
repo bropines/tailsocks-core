@@ -1,0 +1,3 @@
+# The Windows job in test.yml only runs in the upstream repository.
+self-hosted-runner:
+  labels: [ci-windows-github-1]

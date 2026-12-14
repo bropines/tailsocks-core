@@ -41,7 +41,13 @@ jobs:
         run: go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
       - name: Scan Linux packages and tests
         if: matrix.target == 'linux'
-        run: govulncheck -test ./...
+        # One pass over all 500+ packages can exceed the runner's memory.
+        # Each batch still scans its dependencies. xargs finishes the other
+        # batches and fails the job if any scan fails or reports a finding.
+        shell: bash
+        run: |
+          set -o pipefail
+          go list ./... | xargs -n 75 govulncheck -test
       - name: Scan the Android daemon and built-in CLI
         if: matrix.target == 'android'
         run: |

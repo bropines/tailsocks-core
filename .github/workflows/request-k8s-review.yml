@@ -18,7 +18,8 @@ on:
 
 jobs:
   request-k8s-review:
-    if: github.event.pull_request.draft == false
+    # The reviewer teams and GitHub App belong to upstream.
+    if: github.repository == 'tailscale/tailscale' && github.event.pull_request.draft == false
     name: Request K8s Review
     runs-on: ubuntu-latest
     steps:

@@ -28,7 +28,7 @@ concurrency:
   # For non-PR pushes, concurrency.group needs to be unique for every distinct
   # CI run we want to have happen. Use run_id, which in practice means all
   # non-PR CI runs will be allowed to run without preempting each other.
-  group: ${{ github.workflow }}-$${{ github.pull_request.number || github.run_id }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
 jobs:
@@ -211,6 +211,7 @@ jobs:
         key: ${{ runner.os }}-${{ matrix.goarch }}-${{ matrix.buildflags }}-go-${{ matrix.shard }}-${{ hashFiles('**/go.sum') }}-${{ github.job }}-${{ github.run_id }}
 
   windows:
+    if: github.repository == 'tailscale/tailscale'
     permissions:
       id-token: write # This is required for requesting the GitHub action identity JWT that can auth to cigocached
       contents: read # This is required for actions/checkout
@@ -549,7 +550,6 @@ jobs:
       env:
         GOOS: ${{ matrix.goos }}
         GOARCH: ${{ matrix.goarch }}
-        GOARM: ${{ matrix.goarm }}
         CGO_ENABLED: "0"
     - name: Tidy cache
       working-directory: src
@@ -838,7 +838,7 @@ jobs:
            $(./tool/go run ./tool/listpkgs --ignore-3p --goos=${{ matrix.goos }} --goarch=${{ matrix.goarch }} ${{ matrix.flags }} ./...)
 
   notify_slack:
-    if: always()
+    if: always() && github.repository == 'tailscale/tailscale'
     # Any of these jobs failing causes a slack notification.
     needs:
       - android
@@ -883,7 +883,7 @@ jobs:
           }
 
   notify_windows:
-    if: always()
+    if: always() && github.repository == 'tailscale/tailscale'
     needs:
       - windows
     runs-on: ubuntu-24.04
