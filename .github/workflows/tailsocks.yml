@@ -36,7 +36,8 @@ jobs:
           go build -o /dev/null ./cmd/tailscaled
           go test -ldflags=-checklinkname=0 -count=1 -timeout=10m \
             ./net/androidvpn ./net/netmon ./net/proxyurl ./net/socks5 \
-            ./net/dns/resolver ./net/tsdial ./wgengine/netstack
+            ./net/dns/resolver ./net/tsdial ./net/portmapper ./wgengine/netstack
+          go test -count=1 -run '^TestProxyDNSModes$' ./cmd/tailscaled
 
       # Match the three stripped images in tstest/natlab/vmtest/images.go.
       # Catch missing build constraints without booting VMs or requiring KVM.

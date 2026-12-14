@@ -111,6 +111,7 @@ const trustServiceStillAvailableDuration = 10 * time.Minute
 
 // Client is a port mapping client.
 type Client struct {
+	manualProbe bool // immutable after construction
 	// The following two fields must both be non-nil.
 	// Both are immutable after construction.
 	pubClient *eventbus.Client
@@ -235,6 +236,10 @@ func (m *pmpMapping) Release(ctx context.Context) {
 
 // Config carries the settings for a [Client].
 type Config struct {
+	// ManualProbe gives interactive diagnostics time for delayed SSDP replies
+	// and NAT-PMP retries. Leave false for background network checks.
+	ManualProbe bool
+
 	// EventBus, which must be non-nil, is used for event publication and
 	// subscription by portmapper clients created from this config.
 	EventBus *eventbus.Bus
@@ -264,9 +269,10 @@ func NewClient(c Config) *Client {
 		panic("nil EventBus")
 	}
 	ret := &Client{
-		logf:     c.Logf,
-		netMon:   c.NetMon,
-		onChange: c.OnChange,
+		manualProbe: c.ManualProbe,
+		logf:        c.Logf,
+		netMon:      c.NetMon,
+		onChange:    c.OnChange,
 	}
 	if buildfeatures.HasPortMapper {
 		// TODO(bradfitz): move this to method on netMon
@@ -915,7 +921,13 @@ func (c *Client) Probe(ctx context.Context) (res portmappertype.ProbeResult, err
 		return res, err
 	}
 	defer uc.Close()
-	ctx, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
+	// Multicast M-SEARCH advertises MX: 2 below. Keep the normal probe
+	// budget short; only the UI waits for the full advertised interval.
+	budget := 250 * time.Millisecond
+	if c.manualProbe {
+		budget = 2 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 	defer closeCloserOnContextDone(ctx, uc)()
 
@@ -926,11 +938,20 @@ func (c *Client) Probe(ctx context.Context) (res portmappertype.ProbeResult, err
 	// Don't send probes to services that we recently learned (for
 	// the same gw/myIP) are available. See
 	// https://github.com/tailscale/tailscale/issues/1001
+	var retryPMP time.Duration
 	if c.sawPMPRecently() {
 		res.PMP = true
 	} else if !c.debug.DisablePMP() {
 		metricPMPSent.Add(1)
 		uc.WriteToUDPAddrPort(pmpReqExternalAddrPacket, pxpAddr)
+		if c.manualProbe {
+			// RFC 6886 section 3.1.1. Bound discovery to two retries at
+			// 250 and 750 ms. Never retransmit after a valid PMP reply.
+			retryPMP = 250 * time.Millisecond
+			if err := uc.SetReadDeadline(time.Now().Add(retryPMP)); err != nil {
+				return res, err
+			}
+		}
 	}
 	if c.sawPCPRecently() {
 		res.PCP = true
@@ -1058,6 +1079,21 @@ func (c *Client) Probe(ctx context.Context) (res portmappertype.ProbeResult, err
 		}
 		n, src, err := uc.ReadFromUDPAddrPort(buf)
 		if err != nil {
+			if timeout, ok := err.(net.Error); ok && timeout.Timeout() && retryPMP != 0 && ctx.Err() == nil {
+				metricPMPSent.Add(1)
+				uc.WriteToUDPAddrPort(pmpReqExternalAddrPacket, pxpAddr)
+				retryPMP *= 2
+				var next time.Time
+				if retryPMP <= 500*time.Millisecond {
+					next = time.Now().Add(retryPMP)
+				} else {
+					retryPMP = 0
+				}
+				if err := uc.SetReadDeadline(next); err != nil {
+					return res, err
+				}
+				continue
+			}
 			if ctx.Err() == context.DeadlineExceeded {
 				err = nil
 			}
@@ -1149,6 +1185,12 @@ func (c *Client) Probe(ctx context.Context) (res portmappertype.ProbeResult, err
 					c.logf("unexpected PMP probe response opcode: %+v", pres)
 					metricPMPUnhandledOpcode.Add(1)
 					continue
+				}
+				if retryPMP != 0 {
+					retryPMP = 0
+					if err := uc.SetReadDeadline(time.Time{}); err != nil {
+						return res, err
+					}
 				}
 				switch pres.ResultCode {
 				case pmpCodeOK:
