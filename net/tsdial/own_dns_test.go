@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"golang.org/x/net/dns/dnsmessage"
+	"tailscale.com/feature/buildfeatures"
 	"tailscale.com/util/dnsname"
 )
 
@@ -316,6 +317,32 @@ func TestOwnResolverAllowedServer(t *testing.T) {
 			if got := f.took(); len(got) != 1 {
 				t.Errorf("another name: tailscaled's resolver was asked %q", got)
 			}
+		}
+	}
+}
+
+func TestNativeVPNResolver(t *testing.T) {
+	if !buildfeatures.HasUseExitNode || !buildfeatures.HasPeerAPIClient {
+		t.Skip("no exit DNS support")
+	}
+	d := &Dialer{}
+	own := &fakeOwn{a: map[string][4]byte{"web.corp.example.": {10, 1, 1, 1}}}
+	d.SetNativeVPNResolver(own)
+	exit := &fakeOwn{a: map[string][4]byte{"web.corp.example.": {192, 0, 2, 42}}}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q, _ := io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", dohMessageType)
+		w.Write(exit.answer(q))
+	}))
+	defer srv.Close()
+	d.peerClientOnce.Do(func() { d.peerClient = srv.Client() })
+	for _, tc := range []struct{ url, want string }{
+		{"", "10.1.1.1:80"}, {srv.URL, "192.0.2.42:80"}, {"", "10.1.1.1:80"},
+	} {
+		d.SetExitDNSDoH(tc.url)
+		got, err := d.userDialResolveAll(t.Context(), "tcp4", "web.corp.example.:80")
+		if err != nil || len(got) != 1 || got[0].String() != tc.want {
+			t.Errorf("want %s, got %v, %v", tc.want, got, err)
 		}
 	}
 }

@@ -768,10 +768,8 @@ func getLocalBackend(ctx context.Context, logf logger.Logf, logID logid.PublicID
 		}
 	}
 
-	if onlyNetstack {
-		if err := setOwnDNS(dialer, sys); err != nil { // TailSocks: see own_dns.go
-			return nil, err
-		}
+	if err := configureProxyDNS(dialer, sys, onlyNetstack, androidVPNMode); err != nil {
+		return nil, err
 	}
 	if startProxy != nil {
 		go startProxy(logf, dialer)

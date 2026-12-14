@@ -36,6 +36,22 @@ type OwnResolver interface {
 	TailnetName(name dnsname.FQDN) bool
 }
 
+type proxyResolver struct {
+	resolver      OwnResolver
+	preferExitDNS bool
+}
+
+// SetNativeVPNResolver preserves the explicit exit-node DoH path on Android.
+// In particular, when AcceptDNS is off, the manager only has the fallback
+// servers and would otherwise take precedence over the exit node.
+func (d *Dialer) SetNativeVPNResolver(r OwnResolver) {
+	if r == nil {
+		d.ownDNS.Store(nil)
+		return
+	}
+	d.ownDNS.Store(&proxyResolver{resolver: r, preferExitDNS: true})
+}
+
 // SetOwnResolver makes UserDial look names up with r instead of the system's
 // resolver. Only cmd/tailscaled calls it, in userspace-networking mode, before
 // the proxies start.
@@ -44,7 +60,7 @@ func (d *Dialer) SetOwnResolver(r OwnResolver) {
 		d.ownDNS.Store(nil)
 		return
 	}
-	d.ownDNS.Store(&r)
+	d.ownDNS.Store(&proxyResolver{resolver: r})
 }
 
 // asksAllowedResolver reports whether the kill switch asks a DNS server in a

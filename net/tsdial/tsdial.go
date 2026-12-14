@@ -107,8 +107,8 @@ type Dialer struct {
 	// installed at construction time. It is read without holding mu.
 	resolveMagicDNS atomic.Pointer[func(hostname, network string) (_ netip.Addr, ok bool)]
 
-	ownDNS   atomic.Pointer[OwnResolver] // TailSocks: see own_dns.go
-	proxyDoH atomic.Pointer[proxyDoH]    // TailSocks: see proxy_doh.go
+	ownDNS   atomic.Pointer[proxyResolver] // TailSocks: see own_dns.go
+	proxyDoH atomic.Pointer[proxyDoH]      // TailSocks: see proxy_doh.go
 
 	// userDialResolver resolves UserDial names not answered by MagicDNS.
 	// A nil value uses the default resolver. See [Dialer.SetUserDialResolver].
@@ -491,8 +491,8 @@ func (d *Dialer) userDialResolveAll(ctx context.Context, network, addr string) (
 			return nil, err
 		}
 	} else {
-		if own := d.ownDNS.Load(); own != nil && !d.ExitGuard.asksAllowedResolver(host) {
-			return d.lookupOwn(ctx, *own, network, host, port) // TailSocks
+		if own := d.ownDNS.Load(); own != nil && (!own.preferExitDNS || exitDNSDoH == "" || !buildfeatures.HasPeerAPIClient) && !d.ExitGuard.asksAllowedResolver(host) {
+			return d.lookupOwn(ctx, own.resolver, network, host, port) // TailSocks
 		}
 
 		var r net.Resolver
