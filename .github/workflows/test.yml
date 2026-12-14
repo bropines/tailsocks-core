@@ -15,7 +15,8 @@ on:
       - "main"
       - "release-branch/*"
   pull_request:
-    # all PRs on all branches
+    # The fork uses tailsocks.yml, without upstream-only runners and services.
+    branches-ignore: [tailsocks]
   merge_group:
     branches:
       - "main"

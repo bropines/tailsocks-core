@@ -19,7 +19,14 @@ func TestGoMod(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(f.Replace) > 0 {
-		t.Errorf("go.mod has %d replace directives; expect zero in this repo", len(f.Replace))
+	// TailSocks ships the aligned arena in third_party/wf. Refuse any
+	// other replacement, including a developer's local checkout.
+	if len(f.Replace) != 1 {
+		t.Fatalf("want exactly the local wf replacement, got %d replacements", len(f.Replace))
+	}
+	r := f.Replace[0]
+	if r.Old.Path != "github.com/tailscale/wf" || r.New.Path != "./third_party/wf" ||
+		r.Old.Version != "" || r.New.Version != "" {
+		t.Errorf("unexpected go.mod replacement: %v => %v", r.Old, r.New)
 	}
 }

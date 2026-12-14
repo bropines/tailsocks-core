@@ -1,0 +1,60 @@
+name: TailSocks core
+
+on:
+  push:
+    branches: [tailsocks]
+  pull_request:
+    branches: [tailsocks]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tailsocks-core-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+        with:
+          go-version-file: go.mod
+
+      - name: Check Go module and local replacements
+        run: |
+          go mod tidy -diff
+          go test -run '^TestGoMod$' .
+
+      - name: Build Linux daemon and test networking
+        run: |
+          go build -o /dev/null ./cmd/tailscaled
+          go test -ldflags=-checklinkname=0 -count=1 -timeout=10m \
+            ./net/androidvpn ./net/netmon ./net/proxyurl ./net/socks5 \
+            ./net/dns/resolver ./net/tsdial ./wgengine/netstack
+
+      # Match the three stripped images in tstest/natlab/vmtest/images.go.
+      # Catch missing build constraints without booting VMs or requiring KVM.
+      - name: Build minimal NATLab daemons
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          build_minimal() {
+            echo "Building NATLab variant $*"
+            tags=$(go run ./cmd/featuretags "$@")
+            go build -tags "gokrazy,netgo,osusergo,$tags" -o /dev/null ./cmd/tailscaled
+          }
+          build_minimal --extra-small
+          build_minimal --min --add=osrouter,udptransport
+          build_minimal --min --add=osrouter
+
+      - name: Build Android arm64 daemon with CLI
+        run: |
+          source .github/scripts/tailsocks-android.sh
+          go build -buildvcs=false -buildmode=pie -trimpath -tags "$TS_ANDROID_TAGS" \
+            -ldflags="-s -w -buildid= -checklinkname=0" -o /dev/null ./cmd/tailscaled
