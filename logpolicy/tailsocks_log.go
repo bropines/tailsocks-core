@@ -7,7 +7,6 @@ import (
 	"io"
 	"log"
 	"os"
-	"regexp"
 	"strconv"
 	"sync"
 	"time"
@@ -163,26 +162,66 @@ func (l *limitedLog) rotate(size int64) error {
 	return l.f.Truncate(0)
 }
 
-// A proxy's password is in the address that net/tshttpproxy logs, and in the
-// beginning of a header. TailSocks covers the same two in the log of a
-// tailscaled without this patch: secretsInLog in go/internal/supervisor.
-var passwordsInLog = []*regexp.Regexp{
-	// Go writes "/" and "@" in a password as %XX.
-	regexp.MustCompile(`://[^\s/"@:]*:([^\s/"@]*)@`),
-	regexp.MustCompile(`\(auth "\w+ ([^"\n]+)"`),
-}
-
-// coverPasswords puts as many asterisks over them. It does not change b, which
-// belongs to the caller of Write.
+// coverPasswords masks URL passwords and auth header values in desktop logs.
+// Keep regexp out of minimal daemon builds. Scan the original bytes so that
+// masking one credential never changes how the next one is parsed.
 func coverPasswords(b []byte) []byte {
-	out := b
-	for _, re := range passwordsInLog {
-		for _, m := range re.FindAllSubmatchIndex(b, -1) {
-			if &out[0] == &b[0] {
-				out = bytes.Clone(b)
-			}
-			copy(out[m[2]:m[3]], bytes.Repeat([]byte("*"), m[3]-m[2]))
+	var out []byte
+	mask := func(start, end int) {
+		if out == nil {
+			out = bytes.Clone(b)
 		}
+		for i := start; i < end; i++ {
+			out[i] = '*'
+		}
+	}
+
+	// Go percent-encodes '/' and '@' in userinfo.
+	const invalid = " \t\n\f\r/\"@"
+	for pos := 0; ; {
+		i := bytes.Index(b[pos:], []byte("://"))
+		if i < 0 {
+			break
+		}
+		pos += i + 3
+		sep := bytes.IndexAny(b[pos:], invalid+":")
+		if sep < 0 || b[pos+sep] != ':' {
+			continue
+		}
+		start := pos + sep + 1
+		end := bytes.IndexAny(b[start:], invalid)
+		if end >= 0 && b[start+end] == '@' {
+			mask(start, start+end)
+			pos = start + end + 1
+		}
+	}
+	const auth = `(auth "`
+	for pos := 0; ; {
+		i := bytes.Index(b[pos:], []byte(auth))
+		if i < 0 {
+			break
+		}
+		pos += i + len(auth)
+		start := pos
+		for start < len(b) {
+			c := b[start]
+			if !(c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_') {
+				break
+			}
+			start++
+		}
+		if start == pos || start == len(b) || b[start] != ' ' {
+			continue
+		}
+		start++
+		end := bytes.IndexAny(b[start:], "\"\n")
+		if end > 0 && b[start+end] == '"' {
+			mask(start, start+end)
+			pos = start + end + 1
+		}
+	}
+	if out == nil {
+		return b
 	}
 	return out
 }

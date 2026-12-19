@@ -264,3 +264,18 @@ func TestOwnLogVariables(t *testing.T) {
 		}
 	}
 }
+
+func TestCoverPasswords(t *testing.T) {
+	for _, tt := range []struct{ in, want string }{
+		{`http://user:a:b@one socks5://:p%40ss@two`, `http://user:***@one socks5://:******@two`},
+		{`(auth "Basic abc=") (auth "Bearer_2 one two")`, `(auth "Basic ****") (auth "Bearer_2 *******")`},
+		{`http://host:80/ x://bad/name:a@b (auth "Basic ")`, `http://host:80/ x://bad/name:a@b (auth "Basic ")`},
+		{"(auth \"A unfinished\nhttp://u:π@h", "(auth \"A unfinished\nhttp://u:**@h"},
+		{`http://u:@host (auth "A x")`, `http://u:@host (auth "A *")`},
+	} {
+		in := []byte(tt.in)
+		if got := string(coverPasswords(in)); got != tt.want || string(in) != tt.in {
+			t.Errorf("coverPasswords(%q) = %q, want %q; input now %q", tt.in, got, tt.want, in)
+		}
+	}
+}
