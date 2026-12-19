@@ -289,6 +289,10 @@ type State struct {
 	// InterfaceIPs.
 	DefaultRouteInterface string
 
+	// Android may switch routers without changing the interface or its IPs.
+	// Keep the gateway in the snapshot so even a coalesced Poll sees it.
+	defaultGateway string
+
 	// HTTPProxy is the HTTP proxy to use, if any.
 	HTTPProxy string
 
@@ -385,6 +389,7 @@ func (s *State) Equal(s2 *State) bool {
 		s.HaveV4 != s2.HaveV4 ||
 		s.IsExpensive != s2.IsExpensive ||
 		s.DefaultRouteInterface != s2.DefaultRouteInterface ||
+		s.defaultGateway != s2.defaultGateway ||
 		s.HTTPProxy != s2.HTTPProxy ||
 		s.PAC != s2.PAC {
 		return false
@@ -623,6 +628,7 @@ func getState(optTSInterfaceName string) (*State, error) {
 
 	dr, _ := DefaultRoute()
 	s.DefaultRouteInterface = dr.InterfaceName
+	s.defaultGateway = dr.gateway
 
 	// Populate description (for Windows, primarily) if present.
 	if desc := dr.InterfaceDesc; desc != "" {
@@ -872,6 +878,8 @@ func netInterfaces() ([]Interface, error) {
 // DefaultRouteDetails are the details about a default route returned
 // by DefaultRoute.
 type DefaultRouteDetails struct {
+	gateway string // IPv4 gateway reported by Android, empty elsewhere
+
 	// InterfaceName is the interface name. It must always be populated.
 	// It's like "eth0" (Linux), "Ethernet 2" (Windows), "en0" (macOS).
 	InterfaceName string

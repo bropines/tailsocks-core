@@ -146,6 +146,7 @@ func UpdateLastKnownDefaultRouteInterface(ifName string) {
 }
 
 func defaultRoute() (d DefaultRouteDetails, err error) {
+	d.gateway = lastKnownDefaultGateway.Load()
 	if ifName := lastKnownDefaultRouteIfName.Load(); ifName != "" {
 		d.InterfaceName = ifName
 	}

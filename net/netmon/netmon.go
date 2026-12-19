@@ -202,6 +202,7 @@ func NewChangeDelta(old, new *State, jumpDuration time.Duration, forceViability 
 	majorTimeJump := cd.JumpDuration >= majorTimeJumpThreshold
 	cd.RebindLikelyRequired = (cd.old == nil ||
 		majorTimeJump ||
+		cd.old.defaultGateway != cd.new.defaultGateway ||
 		cd.DefaultInterfaceChanged ||
 		cd.InterfaceIPsChanged ||
 		cd.IsLessExpensive ||
@@ -666,7 +667,7 @@ func (m *Monitor) handlePotentialChange(newState *State, forceCallbacks bool) {
 		return
 	}
 
-	if delta.RebindLikelyRequired {
+	if delta.RebindLikelyRequired || oldState == nil || oldState.defaultGateway != newState.defaultGateway {
 		m.gwValid = false
 	}
 	m.ifState = newState
