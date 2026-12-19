@@ -461,7 +461,11 @@ func TestLANNetworkAndSleep(t *testing.T) {
 		l.want("sleep, other interface", lanClosedAddress)
 		l.p.networkChanged(false)
 		l.p.look(false)
-		l.want("later", lanClosedAddress) // the first reason stays
+		if ret {
+			l.want("automatic return", "")
+		} else {
+			l.want("later", lanClosedAddress) // the first reason stays
+		}
 	}
 }
 

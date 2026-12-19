@@ -266,7 +266,9 @@ func (p *lanProxy) checkWith(ifaces []lanaddr.Interface, readErr error, slept la
 				lost[at.Interface] = true
 			}
 			changed = p.closeLocked(at, why) || changed
-		case at.open == nil && mayOpen:
+		// A late startup check must not reopen an address closed by a
+		// concurrent network change unless the user enabled automatic return.
+		case at.open == nil && mayOpen && (at.why.code == lanClosedStarting || p.cfg.Return):
 			p.openLocked(at, iface)
 			changed = true
 		}

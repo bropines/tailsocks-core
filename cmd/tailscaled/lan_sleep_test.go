@@ -111,9 +111,7 @@ func TestLANNoticesSleep(t *testing.T) {
 			if tt.why != "" {
 				c.err = nil
 				l.p.look(true)
-				if tt.why == lanClosedAddress {
-					l.want("later", tt.why, tt.why)
-				}
+				l.want("later without automatic return", tt.why, tt.why)
 			}
 			l.p.closeAll(lanProblem{lanClosedUnknown, errors.New("next")})
 		}
@@ -158,8 +156,11 @@ func TestLANSleepLongRun(t *testing.T) {
 	l.want("after a thousand hours", "", "")
 	c.goOn(time.Minute, 0)
 	c.now[2] += 5 * time.Second
+	// Only a detected sleep triggers an interface check in answer().
+	// One address moved while the other can safely stay open.
+	l.set(func() { l.ifaces[0].Index++ })
 	l.p.answer()
-	l.want("asleep", lanClosedSleep, lanClosedSleep)
+	l.want("asleep", lanClosedAddress, "")
 }
 
 // "open" only means that there was no sleep if that was checked.
