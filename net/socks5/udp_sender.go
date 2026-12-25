@@ -41,17 +41,24 @@ type udpSender struct {
 }
 
 // newUDPSender returns the rules for the client whose TCP connection is from
-// remote and which announced the address of its datagrams. Clients that do
-// not know it send zeros, as they should. Some send the address they want to
-// reach, so the port counts only with no IP address or the client's own.
-func newUDPSender(remote net.Addr, announced socksAddr) (udpSender, error) {
+// remote to local and which announced the address of its datagrams. Clients
+// that do not know it send zeros, as they should. Some send the address they
+// want to reach — or, on loopback, the proxy's own address and port (as seen
+// in AdGuard DnsLibs#288) — so the port counts only with no IP address or the
+// client's own, and never when it matches local.
+func newUDPSender(remote, local net.Addr, announced socksAddr) (udpSender, error) {
 	client, err := addrPortOf(remote)
 	if err != nil {
 		return udpSender{}, fmt.Errorf("udp associate: the client's address: %w", err)
 	}
 	s := udpSender{client: client}
 	if ip, err := netip.ParseAddr(announced.addr); err == nil {
-		if ip = ip.Unmap(); ip.IsUnspecified() || ip == client.Addr().WithZone("") {
+		ip = ip.Unmap()
+		if proxy, err := addrPortOf(local); err == nil &&
+			ip == proxy.Addr().WithZone("") && announced.port == proxy.Port() {
+			return s, nil
+		}
+		if ip.IsUnspecified() || ip == client.Addr().WithZone("") {
 			s.port = announced.port
 		}
 	}

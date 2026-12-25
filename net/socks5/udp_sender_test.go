@@ -225,7 +225,11 @@ func TestUDPAnnouncedPort(t *testing.T) {
 func TestUDPSenderIP(t *testing.T) {
 	check := func(client, from string) string {
 		t.Helper()
-		s, err := newUDPSender(net.TCPAddrFromAddrPort(netip.MustParseAddrPort(client)), socksAddr{addr: "0.0.0.0"})
+		s, err := newUDPSender(
+			net.TCPAddrFromAddrPort(netip.MustParseAddrPort(client)),
+			net.TCPAddrFromAddrPort(netip.MustParseAddrPort("127.0.0.1:48115")),
+			socksAddr{addr: "0.0.0.0"},
+		)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -307,5 +311,55 @@ func TestUDPSenderAsked(t *testing.T) {
 	client.ask("two")
 	if got := client.answer(time.Second); got != "" {
 		t.Errorf("no longer allowed: got %q", got)
+	}
+}
+
+// On loopback, clients such as AdGuard's DnsLibs may mistakenly announce the
+// proxy's own TCP address and port during UDP ASSOCIATE (DnsLibs#288).
+// That port must be ignored so the first real datagram's port is learned
+// while still rejecting datagrams from a different port afterwards.
+func TestUDPSenderIgnoresProxyLocalAddr(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		client    string
+		local     string
+		announced socksAddr
+		wantPort  uint16
+	}{
+		{"loopback v4 proxy addr", "127.0.0.1:50000", "127.0.0.1:48115", socksAddr{addr: "127.0.0.1", port: 48115}, 0},
+		{"loopback v4-mapped proxy addr", "127.0.0.1:50000", "[::ffff:127.0.0.1]:48115", socksAddr{addr: "127.0.0.1", port: 48115}, 0},
+		{"loopback v6 proxy addr", "[::1]:50000", "[::1]:48115", socksAddr{addr: "::1", port: 48115}, 0},
+		{"different port still honored", "127.0.0.1:50000", "127.0.0.1:48115", socksAddr{addr: "127.0.0.1", port: 45815}, 45815},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s, err := newUDPSender(
+				net.TCPAddrFromAddrPort(netip.MustParseAddrPort(tt.client)),
+				net.TCPAddrFromAddrPort(netip.MustParseAddrPort(tt.local)),
+				tt.announced,
+			)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if s.port != tt.wantPort {
+				t.Fatalf("port=%d, want %d", s.port, tt.wantPort)
+			}
+		})
+	}
+
+	s, err := newUDPSender(
+		net.TCPAddrFromAddrPort(netip.MustParseAddrPort("127.0.0.1:50000")),
+		net.TCPAddrFromAddrPort(netip.MustParseAddrPort("127.0.0.1:48115")),
+		socksAddr{addr: "127.0.0.1", port: 48115},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, why := s.check(net.UDPAddrFromAddrPort(netip.MustParseAddrPort("127.0.0.1:45815")), nil)
+	if why != "" {
+		t.Fatalf("first datagram rejected: %q", why)
+	}
+	s.sender = first
+	if _, why := s.check(net.UDPAddrFromAddrPort(netip.MustParseAddrPort("127.0.0.1:45816")), nil); why != "not the port the client uses" {
+		t.Fatalf("second port: got %q, want %q", why, "not the port the client uses")
 	}
 }

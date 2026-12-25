@@ -454,7 +454,7 @@ func (c *Conn) handleUDP() error {
 	// @see Page 6, https://datatracker.ietf.org/doc/html/rfc1928.
 	//
 	// TailSocks: unlike upstream we do; see udp_sender.go.
-	sender, err := newUDPSender(c.clientConn.RemoteAddr(), c.request.destination)
+	sender, err := newUDPSender(c.clientConn.RemoteAddr(), c.clientConn.LocalAddr(), c.request.destination)
 	if err != nil {
 		res := errorResponse(generalFailure)
 		buf, _ := res.marshal()
