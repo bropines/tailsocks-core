@@ -39,14 +39,14 @@ func (c lanPipe) RemoteAddr() net.Addr {
 
 type pipeListener chan net.Conn
 
-func (l pipeListener) Accept() (net.Conn, error) {
-	if c, ok := <-l; ok {
+func (ln pipeListener) Accept() (net.Conn, error) {
+	if c, ok := <-ln; ok {
 		return c, nil
 	}
 	return nil, net.ErrClosed
 }
-func (l pipeListener) Close() error   { return nil }
-func (l pipeListener) Addr() net.Addr { return &net.TCPAddr{} }
+func (ln pipeListener) Close() error   { return nil }
+func (ln pipeListener) Addr() net.Addr { return &net.TCPAddr{} }
 
 // lanHTTPTest has the HTTP proxy as tailscaled sets it up, and a site.
 type lanHTTPTest struct {
@@ -367,8 +367,8 @@ func TestLANHTTPWithPassword(t *testing.T) {
 func TestLANSOCKSUsesUDPListen(t *testing.T) {
 	t.Setenv("TS_SOCKS5_USER", "someone")
 	t.Setenv("TS_SOCKS5_PASS", "secret")
-	l := newLANTest(t, lanConfig{})
-	l.p.look(true)
+	ln := newLANTest(t, lanConfig{})
+	ln.p.look(true)
 	for remote, want := range map[string]byte{"192.168.1.9:50000": 1, "127.0.0.1:50000": 0} {
 		s := newSOCKSProxy(t.Logf, fakeListener{addr: "127.0.0.1:41001"}, tsdial.NewDialer(netmon.NewStatic()))
 		ln := make(pipeListener)

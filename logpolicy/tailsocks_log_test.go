@@ -24,19 +24,19 @@ func newTestLog(t *testing.T, limit int64) *limitedLog {
 	if err != nil {
 		t.Fatal(err)
 	}
-	l := &limitedLog{path: path, limit: limit, out: out}
+	sink := &limitedLog{path: path, limit: limit, out: out}
 	t.Cleanup(func() {
 		out.Close()
-		if l.f != nil {
-			l.f.Close()
+		if sink.f != nil {
+			sink.f.Close()
 		}
 	})
-	return l
+	return sink
 }
 
-func (l *limitedLog) line(t *testing.T, s string) {
+func (sink *limitedLog) line(t *testing.T, s string) {
 	t.Helper()
-	if n, err := l.Write([]byte(s + "\n")); n != len(s)+1 || err != nil {
+	if n, err := sink.Write([]byte(s + "\n")); n != len(s)+1 || err != nil {
 		t.Fatalf("%d, %v", n, err)
 	}
 }
@@ -54,14 +54,14 @@ func readLog(t *testing.T, path string) string {
 // since the beginning of FILE.1, and neither is too long.
 func TestOwnLogRotates(t *testing.T) {
 	const limit = 1000
-	l := newTestLog(t, limit)
+	sink := newTestLog(t, limit)
 	all, rotations := "", 0
 	for n := range 300 {
 		s := fmt.Sprintf("line %d %s", n, strings.Repeat("x", n%90))
-		l.line(t, s)
+		sink.line(t, s)
 		all += s + "\n"
-		now, old := readLog(t, l.path), ""
-		if b, err := os.ReadFile(l.path + ".1"); err == nil {
+		now, old := readLog(t, sink.path), ""
+		if b, err := os.ReadFile(sink.path + ".1"); err == nil {
 			old = string(b)
 		}
 		if len(now) > limit || len(old) > limit {
@@ -83,12 +83,12 @@ func TestOwnLogRotates(t *testing.T) {
 
 	// A line that is longer than the limit is kept, and only that.
 	long := strings.Repeat("y", 2*limit)
-	l.line(t, long)
-	if readLog(t, l.path) != long+"\n" {
+	sink.line(t, long)
+	if readLog(t, sink.path) != long+"\n" {
 		t.Error("the long line is not alone in the log")
 	}
-	l.line(t, "next")
-	if old := readLog(t, l.path+".1"); readLog(t, l.path) != "next\n" || len(old) != limit || !strings.HasSuffix(old, "yy\n") {
+	sink.line(t, "next")
+	if old := readLog(t, sink.path+".1"); readLog(t, sink.path) != "next\n" || len(old) != limit || !strings.HasSuffix(old, "yy\n") {
 		t.Errorf("after the long line FILE.1 has %d bytes", len(old))
 	}
 }
@@ -97,17 +97,17 @@ func TestOwnLogRotates(t *testing.T) {
 // When it works again, FILE.1 still has no more than its limit.
 func TestOwnLogFailure(t *testing.T) {
 	const limit = 1000
-	l := newTestLog(t, limit)
-	if err := os.Mkdir(l.path+".1", 0o700); err != nil {
+	sink := newTestLog(t, limit)
+	if err := os.Mkdir(sink.path+".1", 0o700); err != nil {
 		t.Fatal(err)
 	}
 	for n := range 100 {
 		if n > 50 {
-			l.retry = time.Time{}
+			sink.retry = time.Time{}
 		}
-		l.line(t, fmt.Sprintf("line %d %s", n, strings.Repeat("x", 40)))
+		sink.line(t, fmt.Sprintf("line %d %s", n, strings.Repeat("x", 40)))
 	}
-	got := readLog(t, l.path)
+	got := readLog(t, sink.path)
 	if n := strings.Count(got, "cannot be kept small"); n != 1 {
 		t.Errorf("the error is there %d times", n)
 	}
@@ -116,17 +116,17 @@ func TestOwnLogFailure(t *testing.T) {
 			t.Errorf("line %d is missing", n)
 		}
 	}
-	if err := os.Remove(l.path + ".1"); err != nil {
+	if err := os.Remove(sink.path + ".1"); err != nil {
 		t.Fatal(err)
 	}
-	l.line(t, "too early")
-	if _, err := os.Stat(l.path + ".1"); err == nil {
+	sink.line(t, "too early")
+	if _, err := os.Stat(sink.path + ".1"); err == nil {
 		t.Error("it did not wait before it tried again")
 	}
-	l.retry = time.Time{}
-	l.line(t, "again")
-	old := readLog(t, l.path+".1")
-	if readLog(t, l.path) != "again\n" || len(old) > limit || len(old) < limit/2 ||
+	sink.retry = time.Time{}
+	sink.line(t, "again")
+	old := readLog(t, sink.path+".1")
+	if readLog(t, sink.path) != "again\n" || len(old) > limit || len(old) < limit/2 ||
 		!strings.HasPrefix(old, "line ") || !strings.HasSuffix(old, "too early\n") {
 		t.Errorf("after the error FILE.1 is %q", old)
 	}
@@ -134,8 +134,8 @@ func TestOwnLogFailure(t *testing.T) {
 
 // While TailSocks has the lock, nothing is rotated and nothing is lost.
 func TestOwnLogLock(t *testing.T) {
-	l := newTestLog(t, 100)
-	layer, err := os.OpenFile(l.path, os.O_RDWR, 0)
+	sink := newTestLog(t, 100)
+	layer, err := os.OpenFile(sink.path, os.O_RDWR, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,18 +145,18 @@ func TestOwnLogLock(t *testing.T) {
 	}
 	line := strings.Repeat("z", 60)
 	for range 3 {
-		l.line(t, line)
+		sink.line(t, line)
 	}
-	if got := readLog(t, l.path); got != strings.Repeat(line+"\n", 3) {
+	if got := readLog(t, sink.path); got != strings.Repeat(line+"\n", 3) {
 		t.Errorf("without the lock: %q", got)
 	}
 	layer.Close()
-	l.line(t, "mine")
-	if got := readLog(t, l.path); got != "mine\n" {
+	sink.line(t, "mine")
+	if got := readLog(t, sink.path); got != "mine\n" {
 		t.Errorf("with the lock: %q", got)
 	}
 	// Now TailSocks cannot get it, but everybody can read the file.
-	layer, err = os.OpenFile(l.path, os.O_RDWR, 0)
+	layer, err = os.OpenFile(sink.path, os.O_RDWR, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,15 +168,15 @@ func TestOwnLogLock(t *testing.T) {
 
 // Another file than the one behind stderr is never changed.
 func TestOwnLogOtherFile(t *testing.T) {
-	l := newTestLog(t, 100)
-	other := l.path + " of somebody else"
+	sink := newTestLog(t, 100)
+	other := sink.path + " of somebody else"
 	const text = "not ours\n"
 	if err := os.WriteFile(other, []byte(strings.Repeat(text, 50)), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	mine := l.path
-	l.path = other
-	l.line(t, "kept")
+	mine := sink.path
+	sink.path = other
+	sink.line(t, "kept")
 	if readLog(t, other) != strings.Repeat(text, 50) {
 		t.Error("the other file has changed")
 	}
@@ -186,7 +186,7 @@ func TestOwnLogOtherFile(t *testing.T) {
 }
 
 func TestOwnLogPasswords(t *testing.T) {
-	l := newTestLog(t, 1<<20)
+	sink := newTestLog(t, 1<<20)
 	for in, want := range map[string]string{
 		`using proxy "http://me:p%40ss@web:80" for URL: "https://x/key?v=1"`:       `using proxy "http://me:******@web:80" for URL: "https://x/key?v=1"`,
 		`from http://me:pw@web:80 for target "x:443" (auth "Basic bWU6cHc="): 200`: `from http://me:**@web:80 for target "x:443" (auth "Basic ********"): 200`,
@@ -194,13 +194,13 @@ func TestOwnLogPasswords(t *testing.T) {
 		`http://me@web:80 and http://[::1]:80/a@b`:                                 `http://me@web:80 and http://[::1]:80/a@b`,
 	} {
 		b := []byte(in + "\n")
-		if n, err := l.Write(b); n != len(b) || err != nil {
+		if n, err := sink.Write(b); n != len(b) || err != nil {
 			t.Fatalf("%d, %v", n, err)
 		}
 		if string(b) != in+"\n" {
 			t.Errorf("the caller's line is now %q", b)
 		}
-		if got := readLog(t, l.path); !strings.HasSuffix(got, want+"\n") {
+		if got := readLog(t, sink.path); !strings.HasSuffix(got, want+"\n") {
 			t.Errorf("%s\ngot  %s\nwant %s", in, got, want)
 		}
 	}
@@ -261,9 +261,9 @@ func TestOwnLogVariables(t *testing.T) {
 	}{{"", "", 0}, {"f", "", 0}, {"", "5", 0}, {"f", "-5", 0}, {"f", "5 MB", 0}, {"f", "5", 5}} {
 		t.Setenv(ownLogFile, tt.file)
 		t.Setenv(ownLogLimit, tt.limit)
-		l := newOwnLog()
-		if (l != nil) != (tt.want > 0) || l != nil && (l.limit != tt.want || l.path != tt.file) {
-			t.Errorf("%q, %q: %+v", tt.file, tt.limit, l)
+		sink := newOwnLog()
+		if (sink != nil) != (tt.want > 0) || sink != nil && (sink.limit != tt.want || sink.path != tt.file) {
+			t.Errorf("%q, %q: %+v", tt.file, tt.limit, sink)
 		}
 	}
 }

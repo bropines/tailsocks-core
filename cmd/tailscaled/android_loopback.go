@@ -322,9 +322,9 @@ func parseTailnetReach(b []byte) (p *reachPolicy, bad []string, err error) {
 	case modes > 1:
 		return nil, bad, errors.New("more than one mode line")
 	}
-	for _, l := range []*[]reachPort{&p.open, &p.closed} {
-		slices.SortFunc(*l, compareReachPorts)
-		*l = slices.Compact(*l)
+	for _, ports := range []*[]reachPort{&p.open, &p.closed} {
+		slices.SortFunc(*ports, compareReachPorts)
+		*ports = slices.Compact(*ports)
 	}
 	return p, bad, nil
 }

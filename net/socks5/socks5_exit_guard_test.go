@@ -98,8 +98,8 @@ func TestUDPTargetClosedFromOutside(t *testing.T) {
 	closeLast := func(addr string) {
 		mu.Lock()
 		defer mu.Unlock()
-		l := conns[addr]
-		l[len(l)-1].Close()
+		list := conns[addr]
+		list[len(list)-1].Close()
 	}
 
 	if !ask(one, "a1") || !ask(two, "b1") {

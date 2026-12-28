@@ -36,7 +36,7 @@ type request struct {
 	Op string `json:"op"` // "swap"
 	// Egress is transparent mode for the new device: the host's connections
 	// outside the tailnet are dialled by the daemon (netstack's local_egress.go).
-	Egress bool `json:"egress,omitempty"`
+	Egress bool `json:"egress,omitzero"`
 }
 
 type reply struct {
@@ -50,17 +50,17 @@ type reply struct {
 // the returned Closer to stop listening.
 func Serve(path string, logf logger.Logf, accept func(fd int, egress bool) (string, error)) (io.Closer, error) {
 	_ = os.Remove(path)
-	l, err := net.ListenUnix("unixpacket", &net.UnixAddr{Name: path, Net: "unixpacket"})
+	ln, err := net.ListenUnix("unixpacket", &net.UnixAddr{Name: path, Net: "unixpacket"})
 	if err != nil {
 		return nil, err
 	}
 	if err := os.Chmod(path, 0o600); err != nil {
-		_ = l.Close()
+		_ = ln.Close()
 		return nil, err
 	}
 	go func() {
 		for {
-			c, err := l.AcceptUnix()
+			c, err := ln.AcceptUnix()
 			if err != nil {
 				if !errors.Is(err, net.ErrClosed) {
 					logf("android-vpn: swap socket: %v", err)
@@ -70,7 +70,7 @@ func Serve(path string, logf logger.Logf, accept func(fd int, egress bool) (stri
 			go handle(c, logf, accept)
 		}
 	}()
-	return l, nil
+	return ln, nil
 }
 
 func handle(c *net.UnixConn, logf logger.Logf, accept func(fd int, egress bool) (string, error)) {

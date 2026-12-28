@@ -52,7 +52,7 @@ func TestSendHandsOverTheDescriptor(t *testing.T) {
 
 	got := make(chan int, 1)
 	gotEgress := make(chan bool, 1)
-	l, err := Serve(path, t.Logf, func(fd int, egress bool) (string, error) {
+	ln, err := Serve(path, t.Logf, func(fd int, egress bool) (string, error) {
 		got <- fd
 		gotEgress <- egress
 		return "tun7", nil
@@ -60,7 +60,7 @@ func TestSendHandsOverTheDescriptor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer l.Close()
+	defer ln.Close()
 	if st, err := os.Stat(path); err != nil || st.Mode().Perm() != 0o600 {
 		t.Fatalf("socket mode %v, %v; want 0600", st.Mode(), err)
 	}
@@ -99,14 +99,14 @@ func TestSendKeepsNonBlocking(t *testing.T) {
 	if err := unix.SetNonblock(fd, true); err != nil {
 		t.Fatal(err)
 	}
-	l, err := Serve(path, t.Logf, func(fd int, egress bool) (string, error) {
+	ln, err := Serve(path, t.Logf, func(fd int, egress bool) (string, error) {
 		syscall.Close(fd)
 		return "tun0", nil
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer l.Close()
+	defer ln.Close()
 	if _, err := Send(path, r, false, 2*time.Second); err != nil {
 		t.Fatal(err)
 	}
@@ -127,14 +127,14 @@ func TestSendReportsARefusal(t *testing.T) {
 	}
 	defer r.Close()
 	defer w.Close()
-	l, err := Serve(path, t.Logf, func(fd int, egress bool) (string, error) {
+	ln, err := Serve(path, t.Logf, func(fd int, egress bool) (string, error) {
 		syscall.Close(fd)
 		return "", errors.New("batch size differs")
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer l.Close()
+	defer ln.Close()
 	if _, err := Send(path, r, false, 2*time.Second); err == nil || err.Error() != "batch size differs" {
 		t.Fatalf("Send = %v, want the daemon's refusal", err)
 	}
@@ -152,11 +152,11 @@ func TestSendWithoutADaemon(t *testing.T) {
 		t.Fatal("Send with nobody listening succeeded")
 	}
 	// A socket file left by a daemon that is gone.
-	l, err := Serve(path, t.Logf, func(fd int, egress bool) (string, error) { return "", nil })
+	ln, err := Serve(path, t.Logf, func(fd int, egress bool) (string, error) { return "", nil })
 	if err != nil {
 		t.Fatal(err)
 	}
-	l.Close()
+	ln.Close()
 	if _, err := Send(path, r, false, time.Second); err == nil {
 		t.Fatal("Send to a closed socket succeeded")
 	}

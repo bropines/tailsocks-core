@@ -30,7 +30,8 @@ type Mapper struct {
 	// +checklocks:mu
 	m map[mappingKey]netip.Addr
 
-	ended endedFlows // TailSocks: for Peer alone; guarded by mu
+	// +checklocks:mu
+	ended endedFlows // TailSocks: for Peer alone
 }
 
 // String returns a human-readable representation of the current mappings.

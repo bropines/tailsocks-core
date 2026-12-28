@@ -72,10 +72,10 @@ const lanRetry = 30 * time.Second
 type lanConfig struct {
 	Addresses []lanaddr.Address `json:"addresses"`
 	// Return opens an address again when it is back.
-	Return bool `json:"return,omitempty"`
+	Return bool `json:"return,omitzero"`
 	// ThisComputer lets clients reach this computer's own programs, but never
 	// the ports of TailSocks.
-	ThisComputer bool `json:"this_computer,omitempty"`
+	ThisComputer bool `json:"this_computer,omitzero"`
 	// Nodes is a file with the node keys of all accounts here. Each line begins
 	// with one; what follows it is the layer's.
 	Nodes string `json:"nodes"`
@@ -442,17 +442,17 @@ type lanListener struct {
 	o *lanOpen
 }
 
-func (l *lanListener) Accept() (net.Conn, error) {
+func (ln *lanListener) Accept() (net.Conn, error) {
 	for {
-		conn, err := l.Listener.Accept()
+		conn, err := ln.Listener.Accept()
 		if err != nil {
 			return nil, err
 		}
-		c, err := l.p.admit(l.o, conn)
+		c, err := ln.p.admit(ln.o, conn)
 		if err == nil {
 			return c, nil
 		}
-		l.p.refuse("refused a connection from %v to %v: %v", conn.RemoteAddr(), conn.LocalAddr(), err)
+		ln.p.refuse("refused a connection from %v to %v: %v", conn.RemoteAddr(), conn.LocalAddr(), err)
 		if tcp, ok := conn.(*net.TCPConn); ok {
 			tcp.SetLinger(0) // a reset says no
 		}
@@ -646,7 +646,7 @@ func lanPolicyKnown() error {
 type lanState struct {
 	Addresses []lanStateAt `json:"addresses"`
 	// SleepChecked is checksSleep. The layer relies on it, see openLAN there.
-	SleepChecked bool `json:"sleep_checked,omitempty"`
+	SleepChecked bool `json:"sleep_checked,omitzero"`
 }
 
 type lanStateAt struct {

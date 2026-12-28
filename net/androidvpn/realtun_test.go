@@ -151,7 +151,7 @@ func TestRealTUNSwap(t *testing.T) {
 
 	// The descriptor goes over the socket, as the bridge sends it.
 	path := filepath.Join(t.TempDir(), SocketName)
-	l, err := Serve(path, t.Logf, func(fd int, egress bool) (string, error) {
+	handoffServer, err := Serve(path, t.Logf, func(fd int, egress bool) (string, error) {
 		dev, name, err := tun.CreateUnmonitoredTUNFromFD(fd)
 		if err != nil {
 			return "", err
@@ -165,7 +165,7 @@ func TestRealTUNSwap(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer l.Close()
+	defer handoffServer.Close()
 	name, err := Send(path, f1, false, 2*time.Second)
 	if err != nil {
 		t.Fatal(err)

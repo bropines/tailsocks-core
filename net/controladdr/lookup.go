@@ -168,10 +168,10 @@ func (a *Attempt) MayAsk() bool {
 	if a == nil {
 		return false
 	}
-	if l := lookup.Load(); a.may {
+	if lookupFn := lookup.Load(); a.may {
 		a.may = false
-		if l != nil {
-			on, ready := l.state()
+		if lookupFn != nil {
+			on, ready := lookupFn.state()
 			a.may = on && ready
 		}
 	}
@@ -238,15 +238,15 @@ func (s *Store) Candidates(ctx context.Context, host string) []netip.Addr {
 // network returns what the network's DNS says, if it may be asked or was a
 // short time ago. If not, the last address is next. a.choosing must be held.
 func (a *Attempt) network() []netip.Addr {
-	s, l := a.s, lookup.Load()
+	s, lookupFn := a.s, lookup.Load()
 	s.mu.Lock()
 	r, found, old := s.last, slices.Clone(s.fresh()), s.changes != a.changes
 	s.mu.Unlock()
-	if l == nil || old || !r.valid(s.url) || len(found) == 0 && !a.may {
+	if lookupFn == nil || old || !r.valid(s.url) || len(found) == 0 && !a.may {
 		return nil
 	}
 	allowed := func() bool {
-		on, ready := l.state()
+		on, ready := lookupFn.state()
 		return on && (ready || len(found) > 0)
 	}
 	// The second time it is new.
@@ -254,7 +254,7 @@ func (a *Attempt) network() []netip.Addr {
 		return nil
 	}
 	if len(found) == 0 {
-		found = a.ask(l, r)
+		found = a.ask(lookupFn, r)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -269,7 +269,7 @@ func (a *Attempt) network() []netip.Addr {
 
 // ask asks the service. Another Attempt that comes meanwhile waits, and then
 // uses what this one has found. Each question needs a failure of its own.
-func (a *Attempt) ask(l *lookups, r record) []netip.Addr {
+func (a *Attempt) ask(lookupFn *lookups, r record) []netip.Addr {
 	s := a.s
 	select {
 	case s.asking <- struct{}{}:
@@ -291,7 +291,7 @@ func (a *Attempt) ask(l *lookups, r record) []netip.Addr {
 		return found
 	}
 
-	url, ips, err := l.ask(ctx, profile)
+	url, ips, err := lookupFn.ask(ctx, profile)
 	ips = slices.DeleteFunc(slices.Clone(ips), func(ip netip.Addr) bool { return !usable(ip) })
 	switch {
 	case err != nil:

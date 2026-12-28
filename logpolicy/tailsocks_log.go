@@ -81,42 +81,42 @@ type limitedLog struct {
 	told  string    // the last error in the log
 }
 
-func (l *limitedLog) Write(b []byte) (int, error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if now := time.Now(); !now.Before(l.retry) {
+func (sink *limitedLog) Write(b []byte) (int, error) {
+	sink.mu.Lock()
+	defer sink.mu.Unlock()
+	if now := time.Now(); !now.Before(sink.retry) {
 		// An error must not cost any line.
-		if err := l.makeRoom(int64(len(b))); err == nil {
-			l.told = ""
+		if err := sink.makeRoom(int64(len(b))); err == nil {
+			sink.told = ""
 		} else {
-			l.retry = now.Add(ownLogRetry)
-			if l.told != err.Error() {
-				l.told = err.Error()
-				fmt.Fprintf(l.out, "%s tailsocks: the log cannot be kept small: %v\n", now.Format("2006/01/02 15:04:05"), err)
+			sink.retry = now.Add(ownLogRetry)
+			if sink.told != err.Error() {
+				sink.told = err.Error()
+				fmt.Fprintf(sink.out, "%s tailsocks: the log cannot be kept small: %v\n", now.Format("2006/01/02 15:04:05"), err)
 			}
 		}
 	}
-	return l.out.Write(coverPasswords(b))
+	return sink.out.Write(coverPasswords(b))
 }
 
-func (l *limitedLog) makeRoom(n int64) error {
-	if l.f == nil {
-		f, err := l.take()
+func (sink *limitedLog) makeRoom(n int64) error {
+	if sink.f == nil {
+		f, err := sink.take()
 		if f == nil {
 			return err
 		}
-		l.f = f
+		sink.f = f
 	}
-	fi, err := l.f.Stat()
-	if err != nil || fi.Size() == 0 || fi.Size()+n <= l.limit {
+	fi, err := sink.f.Stat()
+	if err != nil || fi.Size() == 0 || fi.Size()+n <= sink.limit {
 		return err
 	}
-	return l.rotate(fi.Size())
+	return sink.rotate(fi.Size())
 }
 
 // take returns nil, nil while somebody else has the lock.
-func (l *limitedLog) take() (*os.File, error) {
-	f, err := os.OpenFile(l.path, os.O_RDWR, 0)
+func (sink *limitedLog) take() (*os.File, error) {
+	f, err := os.OpenFile(sink.path, os.O_RDWR, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -124,8 +124,8 @@ func (l *limitedLog) take() (*os.File, error) {
 	here, err := f.Stat()
 	if err == nil {
 		var out os.FileInfo
-		if out, err = l.out.Stat(); err == nil && !os.SameFile(here, out) {
-			err = fmt.Errorf("stderr does not go to %s", l.path)
+		if out, err = sink.out.Stat(); err == nil && !os.SameFile(here, out) {
+			err = fmt.Errorf("stderr does not go to %s", sink.path)
 		}
 	}
 	if err == nil {
@@ -139,22 +139,22 @@ func (l *limitedLog) take() (*os.File, error) {
 }
 
 // rotate empties FILE only when FILE.1 is complete and on the disk.
-func (l *limitedLog) rotate(size int64) error {
+func (sink *limitedLog) rotate(size int64) error {
 	start := int64(0) // everything, so that a reader finds its place again
-	if size > 2*l.limit {
+	if size > 2*sink.limit {
 		// After errors. FILE.1 has a limit too.
-		start = size - l.limit
+		start = size - sink.limit
 		b := make([]byte, 64<<10)
-		n, _ := l.f.ReadAt(b, start)
+		n, _ := sink.f.ReadAt(b, start)
 		if n := int64(bytes.IndexByte(b[:n], '\n') + 1); start+n < size { // not behind the only line
 			start += n
 		}
 	}
-	old, err := os.OpenFile(l.path+".1", os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	old, err := os.OpenFile(sink.path+".1", os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 	if err != nil {
 		return err
 	}
-	_, err = io.Copy(old, io.NewSectionReader(l.f, start, 2*l.limit))
+	_, err = io.Copy(old, io.NewSectionReader(sink.f, start, 2*sink.limit))
 	if err == nil {
 		err = old.Sync()
 	}
@@ -162,7 +162,7 @@ func (l *limitedLog) rotate(size int64) error {
 		// Such as a full disk. A part would look like older lines.
 		return errors.Join(err, os.Remove(old.Name()))
 	}
-	return l.f.Truncate(0)
+	return sink.f.Truncate(0)
 }
 
 // coverPasswords masks URL passwords and auth header values in desktop logs.

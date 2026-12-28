@@ -88,8 +88,8 @@ type fakeListener struct {
 	addr string
 }
 
-func (l fakeListener) Addr() net.Addr {
-	return net.TCPAddrFromAddrPort(netip.MustParseAddrPort(l.addr))
+func (ln fakeListener) Addr() net.Addr {
+	return net.TCPAddrFromAddrPort(netip.MustParseAddrPort(ln.addr))
 }
 
 // The policy lets peers through to 127.0.0.1 alone. A proxy on another

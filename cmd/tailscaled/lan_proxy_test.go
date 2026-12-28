@@ -119,84 +119,84 @@ var (
 )
 
 func newLANTest(t *testing.T, cfg lanConfig) *lanTest {
-	l := &lanTest{t: t, lns: map[string]net.Listener{}, client: "192.168.1.9", routes: map[netip.Addr]lanRoute{}}
-	l.nodes = filepath.Join(t.TempDir(), "nodes")
-	l.home()
-	if err := os.WriteFile(l.nodes, nil, 0o600); err != nil {
+	fixture := &lanTest{t: t, lns: map[string]net.Listener{}, client: "192.168.1.9", routes: map[netip.Addr]lanRoute{}}
+	fixture.nodes = filepath.Join(t.TempDir(), "nodes")
+	fixture.home()
+	if err := os.WriteFile(fixture.nodes, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cfg.Nodes = l.nodes
+	cfg.Nodes = fixture.nodes
 	if cfg.Addresses == nil {
 		cfg.Addresses = []lanaddr.Address{lanV4}
 	}
 	logf := func(format string, args ...any) {
-		l.mu.Lock()
-		defer l.mu.Unlock()
-		l.logs = append(l.logs, fmt.Sprintf(format, args...))
+		fixture.mu.Lock()
+		defer fixture.mu.Unlock()
+		fixture.logs = append(fixture.logs, fmt.Sprintf(format, args...))
 	}
-	l.p = newLANProxy(logf, &cfg, 41001, 41002, func(socksLn, httpLn net.Listener) {
-		l.mu.Lock()
-		l.served = append(l.served, [2]net.Listener{socksLn, httpLn})
-		on := l.onServed
-		l.mu.Unlock()
+	fixture.p = newLANProxy(logf, &cfg, 41001, 41002, func(socksLn, httpLn net.Listener) {
+		fixture.mu.Lock()
+		fixture.served = append(fixture.served, [2]net.Listener{socksLn, httpLn})
+		on := fixture.onServed
+		fixture.mu.Unlock()
 		if on != nil {
 			on(socksLn, httpLn)
 		}
 	})
-	l.p.refuse = logf
-	l.p.read = func() ([]lanaddr.Interface, error) {
-		l.mu.Lock()
-		defer l.mu.Unlock()
-		return slices.Clone(l.ifaces), l.readErr
+	fixture.p.refuse = logf
+	fixture.p.read = func() ([]lanaddr.Interface, error) {
+		fixture.mu.Lock()
+		defer fixture.mu.Unlock()
+		return slices.Clone(fixture.ifaces), fixture.readErr
 	}
-	l.p.kindOf = func(lanaddr.Interface) (lanaddr.Kind, error) {
-		l.mu.Lock()
-		defer l.mu.Unlock()
-		return lanaddr.Physical, l.kindErr
+	fixture.p.kindOf = func(lanaddr.Interface) (lanaddr.Kind, error) {
+		fixture.mu.Lock()
+		defer fixture.mu.Unlock()
+		return lanaddr.Physical, fixture.kindErr
 	}
-	l.p.known = func() error {
-		l.mu.Lock()
-		defer l.mu.Unlock()
-		return l.known
+	fixture.p.known = func() error {
+		fixture.mu.Lock()
+		defer fixture.mu.Unlock()
+		return fixture.known
 	}
-	l.p.listen = l.listen
-	l.p.udp = func(_ context.Context, i lanaddr.Interface, ip netip.Addr, _ func(lanaddr.Interface) (lanaddr.Kind, error)) (net.PacketConn, error) {
-		l.set(func() { l.udp = append(l.udp, i.Name+" "+ip.String()) })
+	fixture.p.listen = fixture.listen
+	fixture.p.udp = func(_ context.Context, i lanaddr.Interface, ip netip.Addr, _ func(lanaddr.Interface) (lanaddr.Kind, error)) (net.PacketConn, error) {
+		fixture.set(func() { fixture.udp = append(fixture.udp, i.Name+" "+ip.String()) })
 		return net.ListenPacket("udp4", "127.0.0.1:0")
 	}
-	l.p.changed = func() {
-		l.p.state() // without its lock
-		l.mu.Lock()
-		l.changes++
-		l.mu.Unlock()
+	fixture.p.changed = func() {
+		fixture.p.state() // without its lock
+		fixture.mu.Lock()
+		fixture.changes++
+		fixture.mu.Unlock()
 	}
 	route := func(ip netip.Addr) (key.NodePublic, int, bool, bool) {
-		r, ok := l.routes[ip]
+		r, ok := fixture.routes[ip]
 		return r.node, r.bits, r.self, ok
 	}
 	closed := func() func(ipproto.Proto, uint16) bool {
-		return func(_ ipproto.Proto, port uint16) bool { return slices.Contains(l.closed, port) }
+		return func(_ ipproto.Proto, port uint16) bool { return slices.Contains(fixture.closed, port) }
 	}
 	proxyRoute.Store(&route)
 	proxyClosed.Store(&closed)
-	ownLANProxy.Store(l.p)
+	ownLANProxy.Store(fixture.p)
 	t.Cleanup(func() {
-		l.p.closeAll(lanProblem{lanClosedUnknown, errors.New("the test ends")})
-		l.p.mu.Lock()
-		if l.p.retry != nil {
-			l.p.retry.Stop()
+		fixture.p.closeAll(lanProblem{lanClosedUnknown, errors.New("the test ends")})
+		fixture.p.mu.Lock()
+		if fixture.p.retry != nil {
+			fixture.p.retry.Stop()
 		}
-		l.p.mu.Unlock()
+		fixture.p.mu.Unlock()
 		proxyRoute.Store(nil)
 		proxyClosed.Store(nil)
 		ownLANProxy.Store(nil)
 	})
-	return l
+	return fixture
 }
 
-func (l *lanTest) set(f func()) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
+func (fixture *lanTest) set(f func()) {
+	fixture.mu.Lock()
+	defer fixture.mu.Unlock()
 	f()
 }
 
@@ -209,32 +209,32 @@ func lanIface(name string, index int, addrs ...string) lanaddr.Interface {
 }
 
 // home puts this computer into the network where its addresses are.
-func (l *lanTest) home() {
-	l.ifaces = []lanaddr.Interface{
+func (fixture *lanTest) home() {
+	fixture.ifaces = []lanaddr.Interface{
 		lanIface("en0", 4, "192.168.1.5/24", "fd12::5/64"),
 		lanIface("bridge100", 7, "192.168.64.1/24"),
 		lanIface("utun3", 9, "100.64.0.1/32", "10.8.0.2/24"),
 	}
 }
 
-func (l *lanTest) listen(_ context.Context, i lanaddr.Interface, ip netip.Addr, port uint16) (net.Listener, error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if port == l.busy {
+func (fixture *lanTest) listen(_ context.Context, i lanaddr.Interface, ip netip.Addr, port uint16) (net.Listener, error) {
+	fixture.mu.Lock()
+	defer fixture.mu.Unlock()
+	if port == fixture.busy {
 		return nil, errors.New("it is in use")
 	}
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		return nil, err
 	}
-	l.lns[netip.AddrPortFrom(ip, port).String()] = ln
-	return &lanTestListener{ln, l, netip.AddrPortFrom(ip, port)}, nil
+	fixture.lns[netip.AddrPortFrom(ip, port).String()] = ln
+	return &lanTestListener{ln, fixture, netip.AddrPortFrom(ip, port)}, nil
 }
 
 type lanTestListener struct {
 	net.Listener
-	l  *lanTest
-	at netip.AddrPort
+	fixture *lanTest
+	at      netip.AddrPort
 }
 
 func (ln *lanTestListener) Accept() (net.Conn, error) {
@@ -242,9 +242,9 @@ func (ln *lanTestListener) Accept() (net.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	ln.l.mu.Lock()
-	defer ln.l.mu.Unlock()
-	from := netip.AddrPortFrom(netip.MustParseAddr(ln.l.client), 50000)
+	ln.fixture.mu.Lock()
+	defer ln.fixture.mu.Unlock()
+	from := netip.AddrPortFrom(netip.MustParseAddr(ln.fixture.client), 50000)
 	return &lanTestConn{c, ln.at, from}, nil
 }
 
@@ -259,12 +259,12 @@ func (c *lanTestConn) CloseRead() error     { return c.Conn.(*net.TCPConn).Close
 func (c *lanTestConn) CloseWrite() error    { return c.Conn.(*net.TCPConn).CloseWrite() }
 
 // dial connects to a port of at as client, or returns nil if that is closed.
-func (l *lanTest) dial(at lanaddr.Address, port uint16, client string) net.Conn {
-	l.t.Helper()
-	l.mu.Lock()
-	l.client = client
-	ln := l.lns[netip.AddrPortFrom(at.Addr, port).String()]
-	l.mu.Unlock()
+func (fixture *lanTest) dial(at lanaddr.Address, port uint16, client string) net.Conn {
+	fixture.t.Helper()
+	fixture.mu.Lock()
+	fixture.client = client
+	ln := fixture.lns[netip.AddrPortFrom(at.Addr, port).String()]
+	fixture.mu.Unlock()
 	if ln == nil {
 		return nil
 	}
@@ -272,35 +272,35 @@ func (l *lanTest) dial(at lanaddr.Address, port uint16, client string) net.Conn 
 	if err != nil {
 		return nil
 	}
-	l.t.Cleanup(func() { c.Close() })
+	fixture.t.Cleanup(func() { c.Close() })
 	return c
 }
 
 // want checks which addresses are open, and why the others are not.
-func (l *lanTest) want(what string, want ...string) {
-	l.t.Helper()
+func (fixture *lanTest) want(what string, want ...string) {
+	fixture.t.Helper()
 	var got []string
-	for _, a := range l.p.state().Addresses {
+	for _, a := range fixture.p.state().Addresses {
 		if a.Open != (a.Closed == "") || a.Open != (a.Reason == "") {
-			l.t.Errorf("%s: %+v", what, a)
+			fixture.t.Errorf("%s: %+v", what, a)
 		}
 		got = append(got, a.Closed)
 	}
 	if !slices.Equal(got, want) {
-		l.t.Errorf("%s: closed because of %q, not %q", what, got, want)
+		fixture.t.Errorf("%s: closed because of %q, not %q", what, got, want)
 	}
 }
 
 // accepted reports whether a connection from client is served.
-func (l *lanTest) accepted(at lanaddr.Address, client string) bool {
-	l.t.Helper()
-	l.mu.Lock()
+func (fixture *lanTest) accepted(at lanaddr.Address, client string) bool {
+	fixture.t.Helper()
+	fixture.mu.Lock()
 	var ln net.Listener
-	if n := len(l.served); n > 0 {
-		ln = l.served[n-1][0]
+	if n := len(fixture.served); n > 0 {
+		ln = fixture.served[n-1][0]
 	}
-	l.mu.Unlock()
-	c := l.dial(at, 41001, client)
+	fixture.mu.Unlock()
+	c := fixture.dial(at, 41001, client)
 	if c == nil || ln == nil {
 		return false
 	}
@@ -319,7 +319,7 @@ func (l *lanTest) accepted(at lanaddr.Address, client string) bool {
 		return true
 	case <-ended:
 		// Wake the goroutine above, as a client that is let in.
-		if c := l.dial(at, 41001, "192.168.1.200"); c != nil {
+		if c := fixture.dial(at, 41001, "192.168.1.200"); c != nil {
 			select {
 			case s := <-got:
 				s.Close()
@@ -328,7 +328,7 @@ func (l *lanTest) accepted(at lanaddr.Address, client string) bool {
 		}
 		return false
 	case <-time.After(5 * time.Second):
-		l.t.Fatalf("a connection from %s is neither accepted nor refused", client)
+		fixture.t.Fatalf("a connection from %s is neither accepted nor refused", client)
 		return false
 	}
 }
@@ -336,18 +336,18 @@ func (l *lanTest) accepted(at lanaddr.Address, client string) bool {
 // Only clients of the network get in. What any tailscaled on this computer
 // passes on comes from an address of this computer: the first block is that.
 func TestLANClients(t *testing.T) {
-	l := newLANTest(t, lanConfig{})
-	l.p.look(true)
-	l.want("at home", "")
+	fixture := newLANTest(t, lanConfig{})
+	fixture.p.look(true)
+	fixture.want("at home", "")
 	for _, from := range []string{
 		"192.168.1.5", "10.8.0.2", "192.168.64.1", "127.0.0.1", "::ffff:192.168.1.5", "fd12::5",
 		"100.64.0.1", "100.64.0.9", "fd7a:115c:a1e0::9", "::ffff:100.64.0.9",
 	} {
-		if l.accepted(lanV4, from) {
+		if fixture.accepted(lanV4, from) {
 			t.Errorf("%s got in", from)
 		}
 	}
-	if !l.accepted(lanV4, "192.168.1.9") { // the control
+	if !fixture.accepted(lanV4, "192.168.1.9") { // the control
 		t.Error("a device of the network did not get in")
 	}
 }
@@ -356,51 +356,53 @@ func TestLANClients(t *testing.T) {
 // It stays closed when it is back, unless the user wanted otherwise. Nothing
 // else is ever opened.
 func TestLANAddressGoes(t *testing.T) {
-	gone := func(l *lanTest) {
-		l.ifaces = []lanaddr.Interface{lanIface("en0", 4, "192.168.77.5/24"), lanIface("bridge100", 7, "192.168.64.1/24")}
+	gone := func(fixture *lanTest) {
+		fixture.ifaces = []lanaddr.Interface{lanIface("en0", 4, "192.168.77.5/24"), lanIface("bridge100", 7, "192.168.64.1/24")}
 	}
 	for _, ret := range []bool{false, true} {
-		for what, change := range map[string]func(l *lanTest){
-			"gone":                 gone,
-			"on another one":       func(l *lanTest) { l.ifaces[0].Name = "en5" },
-			"also on a VPN":        func(l *lanTest) { l.ifaces[2].Addrs = append(l.ifaces[2].Addrs, l.ifaces[0].Addrs[0]) },
-			"another, same name":   func(l *lanTest) { l.ifaces[0].Index = 44 },
-			"the interface is off": func(l *lanTest) { l.ifaces[0].Up = false },
+		for what, change := range map[string]func(fixture *lanTest){
+			"gone":           gone,
+			"on another one": func(fixture *lanTest) { fixture.ifaces[0].Name = "en5" },
+			"also on a VPN": func(fixture *lanTest) {
+				fixture.ifaces[2].Addrs = append(fixture.ifaces[2].Addrs, fixture.ifaces[0].Addrs[0])
+			},
+			"another, same name":   func(fixture *lanTest) { fixture.ifaces[0].Index = 44 },
+			"the interface is off": func(fixture *lanTest) { fixture.ifaces[0].Up = false },
 		} {
-			l := newLANTest(t, lanConfig{Return: ret, Addresses: []lanaddr.Address{lanV4, lanBr}})
-			l.p.look(true)
-			l.want(what, "", "")
-			c := l.dial(lanV4, 41001, "192.168.1.9")
-			sc, err := l.served[0][0].Accept()
+			fixture := newLANTest(t, lanConfig{Return: ret, Addresses: []lanaddr.Address{lanV4, lanBr}})
+			fixture.p.look(true)
+			fixture.want(what, "", "")
+			c := fixture.dial(lanV4, 41001, "192.168.1.9")
+			sc, err := fixture.served[0][0].Accept()
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer sc.Close()
 
-			l.set(func() { change(l) })
-			l.p.networkChanged(false)
-			l.want(what, lanClosedAddress, "")
+			fixture.set(func() { change(fixture) })
+			fixture.p.networkChanged(false)
+			fixture.want(what, lanClosedAddress, "")
 			c.SetReadDeadline(time.Now().Add(5 * time.Second))
 			if _, err := c.Read(make([]byte, 1)); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
 				t.Errorf("%s: the connection goes on: %v", what, err)
 			}
-			if c := l.dial(lanV4, 41001, "192.168.1.9"); c != nil {
+			if c := fixture.dial(lanV4, 41001, "192.168.1.9"); c != nil {
 				t.Errorf("%s: the port is still open", what)
 			}
 
-			l.set(l.home)
-			l.p.networkChanged(false)
+			fixture.set(fixture.home)
+			fixture.p.networkChanged(false)
 			back := lanClosedAddress
 			if ret {
 				back = ""
 			}
-			l.want(what+", and back", back, "")
-			for addr := range l.lns {
+			fixture.want(what+", and back", back, "")
+			for addr := range fixture.lns {
 				if !strings.HasPrefix(addr, "192.168.1.5:") && !strings.HasPrefix(addr, "192.168.64.1:") {
 					t.Errorf("%s: %s was opened", what, addr)
 				}
 			}
-			l.p.closeAll(lanProblem{lanClosedUnknown, errors.New("next")})
+			fixture.p.closeAll(lanProblem{lanClosedUnknown, errors.New("next")})
 		}
 	}
 }
@@ -408,20 +410,20 @@ func TestLANAddressGoes(t *testing.T) {
 // Nothing has to say that the network changed: a connection finds it out.
 func TestLANAskedForEachConnection(t *testing.T) {
 	for what, tt := range map[string]struct {
-		change func(l *lanTest)
+		change func(fixture *lanTest)
 		why    string
 	}{
-		"address": {func(l *lanTest) { l.ifaces[0].Addrs = nil }, lanClosedAddress},
-		"policy":  {func(l *lanTest) { l.known = errors.New("no file") }, lanClosedPolicy},
-		"unknown": {func(l *lanTest) { l.readErr = errors.New("no answer") }, lanClosedUnknown},
-		"control": {func(l *lanTest) {}, ""},
+		"address": {func(fixture *lanTest) { fixture.ifaces[0].Addrs = nil }, lanClosedAddress},
+		"policy":  {func(fixture *lanTest) { fixture.known = errors.New("no file") }, lanClosedPolicy},
+		"unknown": {func(fixture *lanTest) { fixture.readErr = errors.New("no answer") }, lanClosedUnknown},
+		"control": {func(fixture *lanTest) {}, ""},
 	} {
-		l := newLANTest(t, lanConfig{})
-		l.p.look(true)
-		l.set(func() { tt.change(l) })
-		c := l.dial(lanV4, 41001, "192.168.1.9")
+		fixture := newLANTest(t, lanConfig{})
+		fixture.p.look(true)
+		fixture.set(func() { tt.change(fixture) })
+		c := fixture.dial(lanV4, 41001, "192.168.1.9")
 		accepted := make(chan error, 1)
-		go func() { _, err := l.served[0][0].Accept(); accepted <- err }()
+		go func() { _, err := fixture.served[0][0].Accept(); accepted <- err }()
 		select {
 		case err := <-accepted:
 			if (err == nil) != (tt.why == "") {
@@ -431,7 +433,7 @@ func TestLANAskedForEachConnection(t *testing.T) {
 			t.Errorf("%s: neither accepted nor closed", what)
 		}
 		c.Close()
-		l.want(what, tt.why)
+		fixture.want(what, tt.why)
 	}
 }
 
@@ -440,31 +442,31 @@ func TestLANAskedForEachConnection(t *testing.T) {
 func TestLANNetworkAndSleep(t *testing.T) {
 	for _, ret := range []bool{false, true} {
 		both := []lanaddr.Address{lanV4, lanV6, lanBr}
-		l := newLANTest(t, lanConfig{Return: ret, Addresses: both})
-		l.p.look(true)
-		l.want("at home", "", "", "")
-		l.set(func() { l.ifaces[0].Addrs = l.ifaces[0].Addrs[:1] }) // without IPv6
-		l.p.networkChanged(false)
+		fixture := newLANTest(t, lanConfig{Return: ret, Addresses: both})
+		fixture.p.look(true)
+		fixture.want("at home", "", "", "")
+		fixture.set(func() { fixture.ifaces[0].Addrs = fixture.ifaces[0].Addrs[:1] }) // without IPv6
+		fixture.p.networkChanged(false)
 		if ret {
-			l.want("one address goes", "", lanClosedAddress, "")
+			fixture.want("one address goes", "", lanClosedAddress, "")
 		} else {
-			l.want("one address goes", lanClosedNetwork, lanClosedAddress, "")
+			fixture.want("one address goes", lanClosedNetwork, lanClosedAddress, "")
 		}
 
-		l = newLANTest(t, lanConfig{Return: ret})
-		l.p.look(true)
-		l.p.networkChanged(true)
-		l.want("sleep, same network", "")
+		fixture = newLANTest(t, lanConfig{Return: ret})
+		fixture.p.look(true)
+		fixture.p.networkChanged(true)
+		fixture.want("sleep, same network", "")
 
-		l.set(func() { l.ifaces[0].Index++ }) // different interface with the same name
-		l.p.networkChanged(true)
-		l.want("sleep, other interface", lanClosedAddress)
-		l.p.networkChanged(false)
-		l.p.look(false)
+		fixture.set(func() { fixture.ifaces[0].Index++ }) // different interface with the same name
+		fixture.p.networkChanged(true)
+		fixture.want("sleep, other interface", lanClosedAddress)
+		fixture.p.networkChanged(false)
+		fixture.p.look(false)
 		if ret {
-			l.want("automatic return", "")
+			fixture.want("automatic return", "")
 		} else {
-			l.want("later", lanClosedAddress) // the first reason stays
+			fixture.want("later", lanClosedAddress) // the first reason stays
 		}
 	}
 }
@@ -474,35 +476,35 @@ func TestLANNetworkAndSleep(t *testing.T) {
 // proxies is then open.
 func TestLANStaysClosed(t *testing.T) {
 	for what, tt := range map[string]struct {
-		change func(l *lanTest)
+		change func(fixture *lanTest)
 		why    string
 	}{
-		"policy":    {func(l *lanTest) { l.known = errors.New("no file") }, lanClosedPolicy},
-		"interface": {func(l *lanTest) { l.kindErr = lanaddr.ErrNotLocal }, lanClosedInterface},
-		"addresses": {func(l *lanTest) { l.readErr = errors.New("no answer") }, lanClosedUnknown},
-		"port":      {func(l *lanTest) { l.busy = 41002 }, lanClosedPort},
-		"elsewhere": {func(l *lanTest) { l.ifaces = l.ifaces[1:] }, lanClosedAddress},
-		"control":   {func(l *lanTest) {}, ""},
+		"policy":    {func(fixture *lanTest) { fixture.known = errors.New("no file") }, lanClosedPolicy},
+		"interface": {func(fixture *lanTest) { fixture.kindErr = lanaddr.ErrNotLocal }, lanClosedInterface},
+		"addresses": {func(fixture *lanTest) { fixture.readErr = errors.New("no answer") }, lanClosedUnknown},
+		"port":      {func(fixture *lanTest) { fixture.busy = 41002 }, lanClosedPort},
+		"elsewhere": {func(fixture *lanTest) { fixture.ifaces = fixture.ifaces[1:] }, lanClosedAddress},
+		"control":   {func(fixture *lanTest) {}, ""},
 	} {
-		l := newLANTest(t, lanConfig{})
-		l.set(func() { tt.change(l) })
-		l.p.look(true)
-		l.want(what, tt.why)
-		c := l.dial(lanV4, 41001, "192.168.1.9")
+		fixture := newLANTest(t, lanConfig{})
+		fixture.set(func() { tt.change(fixture) })
+		fixture.p.look(true)
+		fixture.want(what, tt.why)
+		c := fixture.dial(lanV4, 41001, "192.168.1.9")
 		if (c != nil) != (tt.why == "") {
 			t.Errorf("%s: the SOCKS5 port is open: %v", what, c != nil)
 		}
-		if l.changes == 0 {
+		if fixture.changes == 0 {
 			t.Errorf("%s: nobody was told", what)
 		}
 	}
 
-	l := newLANTest(t, lanConfig{})
-	l.p.start(nil) // nothing would say that the network has changed
-	l.want("without a monitor", lanClosedUnknown)
-	l = newLANTest(t, lanConfig{})
-	l.p.start(netmon.NewStatic()) // the control
-	l.want("with a monitor", "")
+	fixture := newLANTest(t, lanConfig{})
+	fixture.p.start(nil) // nothing would say that the network has changed
+	fixture.want("without a monitor", lanClosedUnknown)
+	fixture = newLANTest(t, lanConfig{})
+	fixture.p.start(netmon.NewStatic()) // the control
+	fixture.want("with a monitor", "")
 }
 
 // What a client of the network may connect to. The controls are the same
@@ -511,12 +513,12 @@ func TestLANTargets(t *testing.T) {
 	own, other := key.NewNode().Public(), key.NewNode().Public()
 	ip := netip.MustParseAddr
 	for _, allowed := range []bool{false, true} {
-		l := newLANTest(t, lanConfig{ThisComputer: allowed})
-		if err := os.WriteFile(l.nodes, []byte("\n"+own.String()+" 0123456789ab\n"), 0o600); err != nil {
+		fixture := newLANTest(t, lanConfig{ThisComputer: allowed})
+		if err := os.WriteFile(fixture.nodes, []byte("\n"+own.String()+" 0123456789ab\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		l.closed = []uint16{41003}
-		l.routes = map[netip.Addr]lanRoute{
+		fixture.closed = []uint16{41003}
+		fixture.routes = map[netip.Addr]lanRoute{
 			ip("100.64.0.1"): {self: true}, ip("100.100.100.100"): {self: true},
 			ip("100.64.0.20"): {node: own, bits: 32}, ip("10.50.0.1"): {node: own, bits: 24},
 			ip("100.64.0.30"): {node: other, bits: 32}, ip("1.1.1.1"): {node: own, bits: 0},
@@ -560,7 +562,7 @@ func TestLANTargets(t *testing.T) {
 			if allowed {
 				want = tt.allowed
 			}
-			if err := l.p.checkTarget(tt.network, netip.MustParseAddrPort(tt.to)); !errors.Is(err, want) || (want == nil) != (err == nil) {
+			if err := fixture.p.checkTarget(tt.network, netip.MustParseAddrPort(tt.to)); !errors.Is(err, want) || (want == nil) != (err == nil) {
 				t.Errorf("allowed %v: %s %s: %v, not %v", allowed, tt.network, tt.to, err, want)
 			}
 		}
@@ -569,29 +571,29 @@ func TestLANTargets(t *testing.T) {
 		// routes, the policy and the addresses.
 		peer := netip.MustParseAddrPort("100.64.0.30:80")
 		for what, breakIt := range map[string]func() error{
-			"damaged": func() error { return os.WriteFile(l.nodes, []byte("nodekey:12\n"), 0o600) },
-			"missing": func() error { return os.Remove(l.nodes) },
+			"damaged": func() error { return os.WriteFile(fixture.nodes, []byte("nodekey:12\n"), 0o600) },
+			"missing": func() error { return os.Remove(fixture.nodes) },
 		} {
 			if err := breakIt(); err != nil {
 				t.Fatal(err)
 			}
-			if l.p.checkTarget("tcp", peer) == nil {
+			if fixture.p.checkTarget("tcp", peer) == nil {
 				t.Errorf("%s: a peer can be reached", what)
 			}
-			if err := os.WriteFile(l.nodes, nil, 0o600); err != nil {
+			if err := os.WriteFile(fixture.nodes, nil, 0o600); err != nil {
 				t.Fatal(err)
 			}
 		}
-		l.set(func() { l.known = errors.New("no file") })
-		if l.p.checkTarget("tcp", netip.MustParseAddrPort("127.0.0.1:80")) == nil {
+		fixture.set(func() { fixture.known = errors.New("no file") })
+		if fixture.p.checkTarget("tcp", netip.MustParseAddrPort("127.0.0.1:80")) == nil {
 			t.Error("without the policy, localhost can be reached")
 		}
-		l.set(func() { l.readErr = errors.New("no answer") })
-		if l.p.checkTarget("tcp", netip.MustParseAddrPort("8.8.8.8:80")) == nil {
+		fixture.set(func() { fixture.readErr = errors.New("no answer") })
+		if fixture.p.checkTarget("tcp", netip.MustParseAddrPort("8.8.8.8:80")) == nil {
 			t.Error("without the addresses, something can be reached")
 		}
 		proxyRoute.Store(nil)
-		if l.p.checkTarget("tcp", netip.MustParseAddrPort("8.8.8.8:80")) == nil {
+		if fixture.p.checkTarget("tcp", netip.MustParseAddrPort("8.8.8.8:80")) == nil {
 			t.Error("without the routes, something can be reached")
 		}
 	}
@@ -616,7 +618,7 @@ func TestLANProxiesEndToEnd(t *testing.T) {
 	port := srv.Listener.Addr().(*net.TCPAddr).Port
 
 	for _, allowed := range []bool{false, true} {
-		l := newLANTest(t, lanConfig{ThisComputer: allowed})
+		fixture := newLANTest(t, lanConfig{ThisComputer: allowed})
 		d := tsdial.NewDialer(netmon.NewStatic())
 		d.Logf = func(string, ...any) {}
 		httpLn, _ := net.Listen("tcp4", "127.0.0.1:0")
@@ -630,12 +632,12 @@ func TestLANProxiesEndToEnd(t *testing.T) {
 		ss := newSOCKSProxy(quiet, socksLn, d)
 		go hs.Serve(httpLn)
 		go ss.Serve(socksLn)
-		l.onServed = func(socksLn, httpLn net.Listener) {
+		fixture.onServed = func(socksLn, httpLn net.Listener) {
 			go ss.Serve(socksLn)
 			go lanHTTP.Serve(httpLn)
 		}
-		l.p.look(true)
-		l.want("end to end", "")
+		fixture.p.look(true)
+		fixture.want("end to end", "")
 
 		local := func(ln net.Listener) func() net.Conn {
 			return func() net.Conn {
@@ -647,7 +649,7 @@ func TestLANProxiesEndToEnd(t *testing.T) {
 			}
 		}
 		lan := func(port uint16) func() net.Conn {
-			return func() net.Conn { return l.dial(lanV4, port, "192.168.1.9") }
+			return func() net.Conn { return fixture.dial(lanV4, port, "192.168.1.9") }
 		}
 		hosts := []string{"127.0.0.1", "localhost", "LocalHost.", "[::ffff:127.0.0.1]"}
 		for _, host := range hosts {
@@ -684,8 +686,8 @@ func TestLANProxiesEndToEnd(t *testing.T) {
 		}
 		mu.Unlock()
 
-		l.p.closeAll(lanProblem{lanClosedSleep, errors.New("asleep")})
-		if l.dial(lanV4, 41001, "192.168.1.9") != nil || l.dial(lanV4, 41002, "192.168.1.9") != nil {
+		fixture.p.closeAll(lanProblem{lanClosedSleep, errors.New("asleep")})
+		if fixture.dial(lanV4, 41001, "192.168.1.9") != nil || fixture.dial(lanV4, 41002, "192.168.1.9") != nil {
 			t.Error("closed, and a port is still open")
 		}
 		if got := lanViaHTTP(local(httpLn), fmt.Sprintf("127.0.0.1:%d", port), pass); !strings.Contains(got, "THIS COMPUTER") {
@@ -779,11 +781,11 @@ func lanGet(c net.Conn, br *bufio.Reader) string {
 
 // Only the address's own clients get a UDP port, and only while it is open.
 func TestLANUDPListen(t *testing.T) {
-	l := newLANTest(t, lanConfig{})
+	fixture := newLANTest(t, lanConfig{})
 	from := func(local string) net.Conn {
 		return &lanTestConn{nil, netip.MustParseAddrPort(local), netip.MustParseAddrPort("192.168.1.9:50000")}
 	}
-	l.p.look(true)
+	fixture.p.look(true)
 	if pc, err := proxyUDPListen(from("192.168.1.5:41001")); err != nil {
 		t.Errorf("open: %v", err)
 	} else {
@@ -792,13 +794,13 @@ func TestLANUDPListen(t *testing.T) {
 	if _, err := proxyUDPListen(from("192.168.64.1:41001")); !errors.Is(err, net.ErrClosed) {
 		t.Errorf("another address: %v", err)
 	}
-	l.set(func() { l.ifaces = l.ifaces[1:] }) // lanV4 is gone after sleep
-	l.p.networkChanged(true)
+	fixture.set(func() { fixture.ifaces = fixture.ifaces[1:] }) // lanV4 is gone after sleep
+	fixture.p.networkChanged(true)
 	if _, err := proxyUDPListen(from("192.168.1.5:41001")); !errors.Is(err, net.ErrClosed) {
 		t.Errorf("closed: %v", err)
 	}
-	if want := []string{"en0 192.168.1.5"}; !slices.Equal(l.udp, want) {
-		t.Errorf("ports were opened at %q, not %q", l.udp, want)
+	if want := []string{"en0 192.168.1.5"}; !slices.Equal(fixture.udp, want) {
+		t.Errorf("ports were opened at %q, not %q", fixture.udp, want)
 	}
 	pc, err := proxyUDPListen(fakeConn{addr: "127.0.0.1:2"}) // a program here
 	if err != nil {
