@@ -19,7 +19,9 @@ import (
 	"tailscale.com/feature/buildfeatures"
 	"tailscale.com/hostinfo"
 	"tailscale.com/net/netaddr"
+	"tailscale.com/net/proxyurl"
 	"tailscale.com/net/tsaddr"
+	"tailscale.com/tsconst"
 	"tailscale.com/util/mak"
 )
 
@@ -287,6 +289,10 @@ type State struct {
 	// InterfaceIPs.
 	DefaultRouteInterface string
 
+	// Android may switch routers without changing the interface or its IPs.
+	// Keep the gateway in the snapshot so even a coalesced Poll sees it.
+	defaultGateway string
+
 	// HTTPProxy is the HTTP proxy to use, if any.
 	HTTPProxy string
 
@@ -362,7 +368,7 @@ func (s *State) String() string {
 		sb.WriteString(" expensive")
 	}
 	if s.HTTPProxy != "" {
-		fmt.Fprintf(&sb, " httpproxy=%s", s.HTTPProxy)
+		fmt.Fprintf(&sb, " httpproxy=%s", proxyurl.ForLogString(s.HTTPProxy))
 	}
 	if s.PAC != "" {
 		fmt.Fprintf(&sb, " pac=%s", s.PAC)
@@ -383,6 +389,7 @@ func (s *State) Equal(s2 *State) bool {
 		s.HaveV4 != s2.HaveV4 ||
 		s.IsExpensive != s2.IsExpensive ||
 		s.DefaultRouteInterface != s2.DefaultRouteInterface ||
+		s.defaultGateway != s2.defaultGateway ||
 		s.HTTPProxy != s2.HTTPProxy ||
 		s.PAC != s2.PAC {
 		return false
@@ -472,7 +479,7 @@ func (s *State) InterfaceDiff(s2 *State) string {
 		diffs = append(diffs, fmt.Sprintf("DefaultRoute: %q->%q", s.DefaultRouteInterface, s2.DefaultRouteInterface))
 	}
 	if s.HTTPProxy != s2.HTTPProxy {
-		diffs = append(diffs, fmt.Sprintf("HTTPProxy: %q->%q", s.HTTPProxy, s2.HTTPProxy))
+		diffs = append(diffs, fmt.Sprintf("HTTPProxy: %q->%q", proxyurl.ForLogString(s.HTTPProxy), proxyurl.ForLogString(s2.HTTPProxy)))
 	}
 	if s.PAC != s2.PAC {
 		diffs = append(diffs, fmt.Sprintf("PAC: %q->%q", s.PAC, s2.PAC))
@@ -576,7 +583,7 @@ func isTailscaleInterface(name string, ips []netip.Prefix) bool {
 	}
 
 	// Windows, Linux...
-	return name == "Tailscale" || // as it is on Windows
+	return tsconst.IsOwnInterfaceName(name) || name == "Tailscale" || // as it is on Windows
 		strings.HasPrefix(name, "tailscale") // TODO: use --tun flag value, etc; see TODO in method doc
 }
 
@@ -621,6 +628,7 @@ func getState(optTSInterfaceName string) (*State, error) {
 
 	dr, _ := DefaultRoute()
 	s.DefaultRouteInterface = dr.InterfaceName
+	s.defaultGateway = dr.gateway
 
 	// Populate description (for Windows, primarily) if present.
 	if desc := dr.InterfaceDesc; desc != "" {
@@ -870,6 +878,8 @@ func netInterfaces() ([]Interface, error) {
 // DefaultRouteDetails are the details about a default route returned
 // by DefaultRoute.
 type DefaultRouteDetails struct {
+	gateway string // IPv4 gateway reported by Android, empty elsewhere
+
 	// InterfaceName is the interface name. It must always be populated.
 	// It's like "eth0" (Linux), "Ethernet 2" (Windows), "en0" (macOS).
 	InterfaceName string

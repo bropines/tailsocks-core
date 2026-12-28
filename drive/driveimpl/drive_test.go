@@ -556,7 +556,7 @@ func (s *system) addRemote(name string) string {
 	r := &remote{
 		ln:          ln,
 		fileServer:  fileServer,
-		fs:          NewFileSystemForRemote(log.Printf),
+		fs:          NewFileSystemForRemote(log.Printf, nil),
 		shares:      make(map[string]string),
 		permissions: make(map[string]drive.Permission),
 	}

@@ -88,6 +88,27 @@ func (m *manager) PutFile(id clientID, baseName string, r io.Reader, offset, len
 	// and make sure we don't delete it while uploading:
 	m.deleter.Remove(baseName)
 
+	// Check whether there is an in-progress transfer for the file.
+	// TailSocks: before the file is opened, unlike upstream. OpenWriter cuts
+	// the file at a non-zero offset, so a second PUT of the same name left a
+	// hole in the transfer already running, and then queued its partial file
+	// for deletion, before it was refused.
+	inFileKey := incomingFileKey{id, baseName}
+	inFile, loaded := m.incomingFiles.LoadOrInit(inFileKey, func() *incomingFile {
+		return &incomingFile{
+			clock:          m.opts.Clock,
+			started:        m.opts.Clock.Now(),
+			size:           length,
+			sendFileNotify: m.opts.SendFileNotify,
+		}
+	})
+	if loaded {
+		return 0, ErrFileExists
+	}
+	// Deferred first, so that it runs last: the next PUT of this name may
+	// start only once the file is closed.
+	defer m.incomingFiles.Delete(inFileKey)
+
 	// Create (if not already) the partial file with read-write permissions.
 	partialName := baseName + id.partialSuffix()
 	wc, partialPath, err := m.opts.fileOps.OpenWriter(partialName, offset, 0o666)
@@ -100,28 +121,12 @@ func (m *manager) PutFile(id clientID, baseName string, r io.Reader, offset, len
 			m.deleter.Insert(partialName) // mark partial file for eventual deletion
 		}
 	}()
-
-	// Check whether there is an in-progress transfer for the file.
-	inFileKey := incomingFileKey{id, baseName}
-	inFile, loaded := m.incomingFiles.LoadOrInit(inFileKey, func() *incomingFile {
-		inFile := &incomingFile{
-			clock:          m.opts.Clock,
-			started:        m.opts.Clock.Now(),
-			size:           length,
-			sendFileNotify: m.opts.SendFileNotify,
-		}
-		if m.opts.DirectFileMode {
-			inFile.partialPath = partialPath
-		}
-		return inFile
-	})
-
 	inFile.w = wc
-
-	if loaded {
-		return 0, ErrFileExists
+	if m.opts.DirectFileMode {
+		inFile.mu.Lock() // IncomingFiles can see it already
+		inFile.partialPath = partialPath
+		inFile.mu.Unlock()
 	}
-	defer m.incomingFiles.Delete(inFileKey)
 
 	// Record that we have started to receive at least one file.
 	// This is used by the deleter upon a cold-start to scan the directory
@@ -135,12 +140,23 @@ func (m *manager) PutFile(id clientID, baseName string, r io.Reader, offset, len
 	}
 
 	// Copy the contents of the file to the writer.
-	copyLength, err := io.Copy(wc, r)
+	// TailSocks: through inFile, which counts what is written and notifies
+	// about once a second. Upstream copies straight into wc since 1.84, so
+	// PartialFile.Received stays 0 and a receiver never sees progress.
+	copyLength, err := io.Copy(inFile, r)
 	if err != nil {
 		return 0, m.redactAndLogError("Copy", err)
 	}
 	if length >= 0 && copyLength != length {
 		return 0, m.redactAndLogError("Copy", fmt.Errorf("copied %d bytes; expected %d", copyLength, length))
+	}
+	// TailSocks: a partial file that an earlier transfer left may be longer,
+	// and the file would end with the rest of that one. It is cut only now:
+	// should this transfer break off as well, what is there can be resumed.
+	if t, ok := wc.(interface{ Truncate(int64) error }); ok {
+		if err := t.Truncate(offset + copyLength); err != nil {
+			return 0, m.redactAndLogError("Truncate", err)
+		}
 	}
 	if err := wc.Close(); err != nil {
 		return 0, m.redactAndLogError("Close", err)

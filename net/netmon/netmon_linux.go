@@ -1,13 +1,15 @@
 // Copyright (c) Tailscale Inc & contributors
 // SPDX-License-Identifier: BSD-3-Clause
 
-//go:build !android
+//go:build linux
 
 package netmon
 
 import (
 	"net"
 	"net/netip"
+	"os"
+	"runtime"
 	"time"
 
 	"github.com/jsimonetti/rtnetlink"
@@ -57,6 +59,12 @@ type nlConn struct {
 }
 
 func newOSMon(bus *eventbus.Bus, logf logger.Logf, m *Monitor) (osMon, error) {
+	// Android apps get link changes from ConnectivityManager. Only the
+	// root daemon may also subscribe to kernel route notifications.
+	if runtime.GOOS == "android" && os.Geteuid() != 0 {
+		logf("netmon: Android app notifications with fallback poll every %v", androidPollInterval(os.Getenv("TS_ANDROID_NETMON_MINUTES")))
+		return newPollingMon(logf, m)
+	}
 	conn, err := netlink.Dial(unix.NETLINK_ROUTE, &netlink.Config{
 		// Routes get us most of the events of interest, but we need
 		// address as well to cover things like DHCP deciding to give

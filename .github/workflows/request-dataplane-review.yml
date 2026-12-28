@@ -11,7 +11,8 @@ on:
 
 jobs:
   request-dataplane-review:
-    if: github.event.pull_request.draft == false
+    # The reviewer teams and GitHub App belong to upstream.
+    if: github.repository == 'tailscale/tailscale' && github.event.pull_request.draft == false
     name: Request Dataplane Review
     runs-on: ubuntu-latest
     steps:

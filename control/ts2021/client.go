@@ -22,6 +22,7 @@ import (
 
 	"tailscale.com/control/controlhttp"
 	"tailscale.com/health"
+	"tailscale.com/net/controladdr"
 	"tailscale.com/net/dnscache"
 	"tailscale.com/net/netmon"
 	"tailscale.com/net/tsdial"
@@ -47,6 +48,7 @@ type Client struct {
 	host      string // the host part of serverURL
 	httpPort  string // the default port to dial
 	httpsPort string // the fallback Noise-over-https port or empty if none
+	plainHTTP bool   // TailSocks: the server URL is http://; see controlhttp.Dialer.PlainHTTP
 
 	// mu protects the following
 	mu       sync.Mutex
@@ -100,6 +102,10 @@ type ClientOpts struct {
 	// protocol version to use instead of the default,
 	// of [tailcfg.CurrentCapabilityVersion].
 	ProtocolVersion uint16
+
+	// ControlAddress, if non-nil, is told where the server was. TailSocks
+	// desktop; see net/controladdr.
+	ControlAddress *controladdr.Store
 }
 
 // errNoHTTP2 is returned by [NewClient] when net/http's HTTP/2 support is
@@ -176,6 +182,7 @@ func NewClient(opts ClientOpts) (*Client, error) {
 		host:      u.Hostname(),
 		httpPort:  httpPort,
 		httpsPort: httpsPort,
+		plainHTTP: u.Scheme == "http",
 		logf:      logf,
 	}
 
@@ -251,6 +258,17 @@ func (nc *Client) dial(ctx context.Context) (*Conn, error) {
 	// handshake.
 	timeoutSec += 5
 
+	// TailSocks desktop: the last address comes after all lookups, and those
+	// alone can take 10 seconds and then 6 times 3 (net/dnscache and
+	// net/dnsfallback).
+	try := nc.opts.ControlAddress.Try()
+	if nc.opts.ControlAddress.Ready() {
+		timeoutSec += 30
+		if try.MayAsk() {
+			timeoutSec += 20 // the service's lookup in the network's DNS
+		}
+	}
+
 	// Be extremely defensive and ensure that the timeout is in the range
 	// [5, 60] seconds (e.g. if we accidentally get a negative number).
 	if timeoutSec > 60 {
@@ -267,6 +285,7 @@ func (nc *Client) dial(ctx context.Context) (*Conn, error) {
 		Hostname:        nc.host,
 		HTTPPort:        nc.httpPort,
 		HTTPSPort:       cmp.Or(nc.httpsPort, controlhttp.NoPort),
+		PlainHTTP:       nc.plainHTTP,
 		MachineKey:      nc.opts.PrivKey,
 		ControlKey:      nc.opts.ServerPubKey,
 		ProtocolVersion: cmp.Or(nc.opts.ProtocolVersion, uint16(tailcfg.CurrentCapabilityVersion)),
@@ -279,8 +298,14 @@ func (nc *Client) dial(ctx context.Context) (*Conn, error) {
 		ExtraRootCAs:    nc.opts.ExtraRootCAs,
 		Clock:           tstime.StdClock{},
 	}
-	clientConn, err := chd.Dial(ctx)
+	clientConn, err := chd.Dial(try.Context(ctx))
+	if err == nil { // TailSocks desktop: before anything is sent
+		if err = try.Connected(clientConn.Conn.RemoteAddr(), nc.opts.ServerPubKey); err != nil {
+			clientConn.Close()
+		}
+	}
 	if err != nil {
+		try.Failed(ctx) // TailSocks desktop
 		return nil, err
 	}
 

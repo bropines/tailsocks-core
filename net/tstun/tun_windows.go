@@ -11,8 +11,8 @@ import (
 )
 
 func init() {
-	tun.WintunTunnelType = "Tailscale"
-	guid, err := windows.GUIDFromString(tsconst.WintunInterfaceGUID)
+	tun.WintunTunnelType = tsconst.OwnName
+	guid, err := windows.GUIDFromString(tsconst.OwnWintunGUID)
 	if err != nil {
 		panic(err)
 	}

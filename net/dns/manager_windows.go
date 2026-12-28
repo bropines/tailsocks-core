@@ -204,11 +204,11 @@ func (m *windowsManager) setSplitDNS(resolvers []netip.Addr, domains []dnsname.F
 func setTailscaleHosts(logf logger.Logf, prevHostsFile []byte, hosts []*HostEntry) ([]byte, error) {
 	sc := bufio.NewScanner(bytes.NewReader(prevHostsFile))
 	const (
-		header = "# TailscaleHostsSectionStart"
-		footer = "# TailscaleHostsSectionEnd"
+		header = "# TailSocksHostsSectionStart"
+		footer = "# TailSocksHostsSectionEnd"
 	)
 	comments := []string{
-		"# This section contains MagicDNS entries for Tailscale.",
+		"# This section contains MagicDNS entries for TailSocks.",
 		"# Do not edit this section manually.",
 	}
 
@@ -350,7 +350,9 @@ func (m *windowsManager) writeHosts(hosts []*HostEntry) error {
 	// and removing a temporary file would make the DNS Client service
 	// (Dnscache) reload the hosts file. It must be on the same volume
 	// as the hosts file to replace it.
-	tmpFile := filepath.Join(driversDir, "tailscale-hosts.tmp")
+	// TailSocks: not the official client's name, which may be writing its
+	// own section at the same time.
+	tmpFile := filepath.Join(driversDir, "tailsocks-hosts.tmp")
 	defer os.Remove(tmpFile) // no-op if the file is renamed
 	f, err := os.Create(tmpFile)
 	if err != nil {

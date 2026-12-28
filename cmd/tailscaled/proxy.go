@@ -15,6 +15,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httputil"
+	"os"
 	"strings"
 
 	"tailscale.com/feature"
@@ -48,18 +49,30 @@ func registerOutboundProxyFlags() {
 func outboundProxyListen() proxyStartFunc {
 	socksAddr, httpAddr := args.socksAddr, args.httpProxyAddr
 
+	// TailSocks desktop: see lan_proxy.go. Not envknob: it logs the values.
+	lan, err := parseLANConfig(os.Getenv("TS_LAN_PROXY"), os.Getenv("TS_SOCKS5_PASS"))
+	if err != nil {
+		log.Fatalf("proxies: %v", err)
+	}
+
+	if httpAddr != "" { // before anything listens
+		if err := checkProxyAuth(httpProxyCredentials()); err != nil {
+			log.Fatalf("HTTP proxy: %v", err)
+		}
+	}
+
 	if socksAddr == httpAddr && socksAddr != "" && !strings.HasSuffix(socksAddr, ":0") {
-		ln, err := net.Listen("tcp", socksAddr)
+		ln, err := listenLoopback(socksAddr)
 		if err != nil {
 			log.Fatalf("proxy listener: %v", err)
 		}
-		return mkProxyStartFunc(proxymux.SplitSOCKSAndHTTP(ln))
+		socksListener, httpListener := proxymux.SplitSOCKSAndHTTP(ln)
+		return mkProxyStartFunc(socksListener, httpListener, lan)
 	}
 
 	var socksListener, httpListener net.Listener
-	var err error
 	if socksAddr != "" {
-		socksListener, err = net.Listen("tcp", socksAddr)
+		socksListener, err = listenLoopback(socksAddr)
 		if err != nil {
 			log.Fatalf("SOCKS5 listener: %v", err)
 		}
@@ -70,7 +83,7 @@ func outboundProxyListen() proxyStartFunc {
 		}
 	}
 	if httpAddr != "" {
-		httpListener, err = net.Listen("tcp", httpAddr)
+		httpListener, err = listenLoopback(httpAddr)
 		if err != nil {
 			log.Fatalf("HTTP proxy listener: %v", err)
 		}
@@ -81,24 +94,29 @@ func outboundProxyListen() proxyStartFunc {
 		}
 	}
 
-	return mkProxyStartFunc(socksListener, httpListener)
+	return mkProxyStartFunc(socksListener, httpListener, lan)
 }
 
-func mkProxyStartFunc(socksListener, httpListener net.Listener) proxyStartFunc {
+func mkProxyStartFunc(socksListener, httpListener net.Listener, lan *lanConfig) proxyStartFunc {
 	return func(logf logger.Logf, dialer *tsdial.Dialer) {
 		var addrs []string
+		var lanHTTP *http.Server // TailSocks desktop: the same proxies, see lan_proxy.go
+		var lanSOCKS *socks5.Server
+		var lanPorts [2]uint16
 		if httpListener != nil {
-			hs := &http.Server{Handler: httpProxyHandler(dialer.UserDial)}
+			var hs *http.Server
+			hs, lanHTTP = newHTTPProxy(logf, httpListener, dialer)
+			lanPorts[1] = listenerPort(httpListener.Addr())
 			go func() {
 				log.Fatalf("HTTP proxy exited: %v", hs.Serve(httpListener))
 			}()
 			addrs = append(addrs, httpListener.Addr().String())
 		}
 		if socksListener != nil {
-			ss := &socks5.Server{
-				Logf:   logger.WithPrefix(logf, "socks5: "),
-				Dialer: dialer.UserDial,
-			}
+			ss := newSOCKSProxy(logf, socksListener, dialer)
+			lanSOCKS = ss
+			lanPorts[0] = listenerPort(socksListener.Addr())
+			ownUDPRelays.socks.Store(uint32(listenerPort(socksListener.Addr())))
 			go func() {
 				log.Fatalf("SOCKS5 server exited: %v", ss.Serve(socksListener))
 			}()
@@ -107,17 +125,63 @@ func mkProxyStartFunc(socksListener, httpListener net.Listener) proxyStartFunc {
 		if set, ok := feature.HookProxySetSelfProxy.GetOk(); ok {
 			set(addrs...)
 		}
+		if lan != nil {
+			p := newLANProxy(logger.WithPrefix(logf, "lan proxy: "), lan, lanPorts[0], lanPorts[1], func(socksLn, httpLn net.Listener) {
+				if socksLn != nil {
+					go lanSOCKS.Serve(socksLn) // until it is closed
+				}
+				if httpLn != nil {
+					go lanHTTP.Serve(httpLn)
+				}
+			})
+			ownLANProxy.Store(p)
+			p.start(dialer.NetMon())
+		}
+	}
+}
+
+// newHTTPProxy returns the HTTP proxy for ln. TailSocks desktop: lan is the
+// same one for the clients of lan_proxy.go.
+func newHTTPProxy(logf logger.Logf, ln net.Listener, dialer *tsdial.Dialer) (local, lan *http.Server) {
+	peers := newProxyPeers(logger.WithPrefix(logf, "http proxy: "), ln)
+	proxy := httpProxyHandler(guardProxyDial(ln, dialer.UserDial),
+		newProxyTransports(ln, dialer, dialer.UserDial))
+	// Not envknob: it logs the values. The peers' check comes first, so
+	// a closed proxy tells a peer nothing about the password.
+	user, pass := httpProxyCredentials()
+	h := peers.handler(requireProxyAuth(user, pass, proxy))
+	// The local network always gives the password, also when
+	// TS_HTTP_PROXY_AUTH=0 leaves the local proxy without one: parseLANConfig
+	// needs it.
+	lanH := peers.handler(requireProxyAuth(os.Getenv("TS_SOCKS5_USER"), os.Getenv("TS_SOCKS5_PASS"), proxy))
+	return &http.Server{Handler: h, ConnContext: httpConnContext}, newLANHTTP(lanH)
+}
+
+// newSOCKSProxy returns the SOCKS5 proxy for ln. TailSocks desktop: it also
+// serves the clients of lan_proxy.go.
+func newSOCKSProxy(logf logger.Logf, ln net.Listener, dialer *tsdial.Dialer) *socks5.Server {
+	return &socks5.Server{
+		Username: os.Getenv("TS_SOCKS5_USER"),
+		Password: os.Getenv("TS_SOCKS5_PASS"),
+		Logf:     logger.WithPrefix(logf, "socks5: "),
+		Dialer:   ownUDPRelays.guardDial(guardProxyDial(ln, dialer.UserDial)),
+
+		UDPSender:   ownUDPRelays.sender,
+		OnUDPListen: ownUDPRelays.opened,
+		UDPContext:  proxyUDPContext,
+		UDPBindAddr: proxyUDPBindAddr,
+		Admit:       newProxyPeers(logger.WithPrefix(logf, "socks5: "), ln).admit,
+		UDPListen:   proxyUDPListen,
 	}
 }
 
 // httpProxyHandler returns an HTTP proxy http.Handler using the
-// provided backend dialer.
-func httpProxyHandler(dialer func(ctx context.Context, netw, addr string) (net.Conn, error)) http.Handler {
+// provided backend dialer. TailSocks: requests other than CONNECT go over
+// transport, which dials with it.
+func httpProxyHandler(dialer func(ctx context.Context, netw, addr string) (net.Conn, error), transport http.RoundTripper) http.Handler {
 	rp := &httputil.ReverseProxy{
-		Director: func(r *http.Request) {}, // no change
-		Transport: &http.Transport{
-			DialContext: dialer,
-		},
+		Director:  func(r *http.Request) {}, // no change
+		Transport: transport,
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != "CONNECT" {

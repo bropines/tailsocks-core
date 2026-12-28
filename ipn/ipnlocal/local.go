@@ -55,6 +55,7 @@ import (
 	"tailscale.com/log/sockstatlog"
 	"tailscale.com/logpolicy"
 	"tailscale.com/logtail"
+	"tailscale.com/net/controladdr"
 	"tailscale.com/net/dns"
 	"tailscale.com/net/dnscache"
 	"tailscale.com/net/dnsfallback"
@@ -433,6 +434,10 @@ type LocalBackend struct {
 	// dialPlan is any dial plan that we've received from the control
 	// server during a previous connection; it is cleared on logout.
 	dialPlan atomic.Pointer[tailcfg.ControlDialPlan] // TODO(nickkhyl): maybe move to nodeBackend?
+
+	// controlAddress is the control client's, or nil; guarded by mu.
+	// TailSocks desktop; see tailsocks_control_address.go.
+	controlAddress *controladdr.Store
 
 	// tkaSyncLock is used to make tkaSyncIfNeeded an exclusive
 	// section. This is needed to stop two map-responses in quick succession
@@ -1250,6 +1255,7 @@ func (b *LocalBackend) linkChange(delta *netmon.ChangeDelta) {
 	defer b.mu.Unlock()
 
 	b.interfaceState = delta.CurrentState()
+	b.controlAddressLinkChangeLocked(delta) // TailSocks desktop
 
 	if delta.TimeJumped() && b.nmExpiryTimer != nil {
 		// The timer runs on monotonic time, which on most platforms
@@ -1627,6 +1633,11 @@ func (b *LocalBackend) updateStatusLocked(sb *ipnstate.StatusBuilder) {
 
 	sb.MutateSelfStatus(func(ss *ipnstate.PeerStatus) {
 		ss.OS = version.OS()
+		// Tailsocks: what this node tells the coordinator, which hands it to every
+		// peer; the self node it returns carries only Hostname and Services.
+		if b.hostinfo != nil {
+			ss.App = b.hostinfo.App
+		}
 		ss.Online = b.health.GetInPollNetMap()
 		if nm != nil {
 			ss.InNetworkMap = true
@@ -1709,6 +1720,7 @@ func (b *LocalBackend) populatePeerStatusLocked(sb *ipnstate.StatusBuilder) {
 			HostName:        hostinfo.Hostname(),
 			DNSName:         p.Name(),
 			OS:              hostinfo.OS(),
+			App:             hostinfo.App(), // Tailsocks: which peers run TailSocks
 			LastSeen:        p.LastSeen().Get(),
 			Online:          p.Online().Get(),
 			ShareeNode:      hostinfo.ShareeNode(),
@@ -2143,6 +2155,9 @@ func (b *LocalBackend) applyControlClientStatusLocked(c controlclient.Client, st
 	// (for new profiles) on the first call to b.pm.SetPrefs.
 	if err := b.initTKALocked(); err != nil {
 		b.logf("initTKALocked: %v", err)
+	}
+	if st.NetMap != nil && c != nil { // TailSocks desktop: not from the disk
+		b.saveControlAddressLocked()
 	}
 
 	// Perform all reconfiguration based on the netmap here.
@@ -3464,7 +3479,10 @@ func (b *LocalBackend) startLocked(opts ipn.Options) error {
 	// As of 2026-03-25 we require the envknob set to read a cached netmap, with
 	// the envknob defaulted to true so we can use it as a safety override
 	// during rollout.
-	if envknob.BoolDefaultTrue("TS_USE_CACHED_NETMAP") {
+	// TailSocks: not after a logout that was cut short. The cache is then
+	// still there, and loading it cleared LoggedOut below, as if it were a
+	// login.
+	if !loggedOut && envknob.BoolDefaultTrue("TS_USE_CACHED_NETMAP") {
 		if nm, ok := b.loadDiskCacheLocked(); ok {
 			logf("loaded netmap from disk cache; %d peers", len(nm.Peers))
 
@@ -3525,6 +3543,7 @@ func (b *LocalBackend) startLocked(opts ipn.Options) error {
 		Shutdown:             ccShutdown,
 		Bus:                  b.sys.Bus.Get(),
 		StartPaused:          b.shouldPauseControlClientLocked(prefs),
+		ControlAddress:       b.newControlAddressLocked(serverURL, loggedOut),
 	})
 	if err != nil {
 		return err
@@ -4986,6 +5005,7 @@ func generateInterceptVIPServicesTCPPortFunc(svcAddrPorts map[netip.Addr]func(ui
 func (b *LocalBackend) setAtomicValuesFromPrefsLocked(p ipn.PrefsView) {
 	b.sshAtomicBool.Store(p.Valid() && p.RunSSH() && envknob.CanSSHD())
 	b.setExposeRemoteWebClientAtomicBoolLocked(p)
+	b.updateExitGuardLocked(p) // TailSocks; see tailsocks_exit_guard.go
 
 	if !p.Valid() {
 		b.containsViaIPFuncAtomic.Store(ipset.FalseContainsIPFunc())
@@ -5536,7 +5556,11 @@ func checkAdvertiseRoutes(p *ipn.Prefs) error {
 func (b *LocalBackend) SetUseExitNodeEnabled(actor ipnauth.Actor, v bool) (ipn.PrefsView, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	return b.setUseExitNodeEnabledLocked(actor, v)
+}
 
+// b.mu must be held.
+func (b *LocalBackend) setUseExitNodeEnabledLocked(actor ipnauth.Actor, v bool) (ipn.PrefsView, error) {
 	p0 := b.pm.CurrentPrefs()
 	if !buildfeatures.HasUseExitNode {
 		return p0, nil
@@ -5891,6 +5915,7 @@ func (b *LocalBackend) editPrefsLocked(actor ipnauth.Actor, mp *ipn.MaskedPrefs)
 		b.logf("EditPrefs check error: %v", err)
 		return ipn.PrefsView{}, err
 	}
+	b.exitGuardPrefsEdited(mp, p1.View()) // TailSocks; also for an edit that changes nothing
 
 	if p1.View().Equals(p0) {
 		return stripKeysFromPrefs(p0), nil
@@ -6662,6 +6687,9 @@ func (b *LocalBackend) setDataPlanePeerRoutes() {
 		}
 	}
 	b.e.SetPeerRoutes(native4, native6, routes)
+	if b.dialer != nil {
+		b.dialer.ExitGuard.TailnetChanged() // TailSocks
+	}
 }
 
 // shouldUseOneCGNATRoute reports whether we should prefer to make one big
@@ -7520,7 +7548,13 @@ func (b *LocalBackend) ShouldRunSSH() bool { return b.sshAtomicBool.Load() && en
 // ShouldRunWebClient reports whether the web client is being run
 // within this tailscaled instance. ShouldRunWebClient is safe to
 // call regardless of whether b.mu is held or not.
-func (b *LocalBackend) ShouldRunWebClient() bool { return b.webClientAtomicBool.Load() }
+//
+// TailSocks desktop: never in a build without it. Its stub only returns an
+// error and leaves the connection open, so http://100.100.100.100 would hang
+// if the user's preferences want the web client.
+func (b *LocalBackend) ShouldRunWebClient() bool {
+	return buildfeatures.HasWebClient && b.webClientAtomicBool.Load()
+}
 
 // ShouldExposeRemoteWebClient reports whether the web client should
 // accept connections via [tailscale IP]:5252 in addition to the default
@@ -7600,6 +7634,7 @@ func (b *LocalBackend) Logout(ctx context.Context, actor ipnauth.Actor) error {
 	// Grab the current profile before we unlock the mutex, so that we can
 	// delete it later.
 	profile := b.pm.CurrentProfile()
+	controlAddress := b.controlAddress // TailSocks desktop
 
 	_, err := b.editPrefsLocked(
 		actor,
@@ -7612,6 +7647,9 @@ func (b *LocalBackend) Logout(ctx context.Context, actor ipnauth.Actor) error {
 	if err != nil {
 		return err
 	}
+	// TailSocks desktop: the logout itself may still need it to find the
+	// server. After that it is gone, confirmed or not.
+	defer b.forgetControlAddress(profile.ID(), controlAddress)
 
 	// Clear any previous dial plan(s), if set.
 	b.resetDialPlan()
@@ -8188,6 +8226,10 @@ func (b *LocalBackend) OperatorUserName() string {
 // OperatorUserID returns the current pref's OperatorUser's ID (in
 // os/user.User.Uid string form), or the empty string if none.
 func (b *LocalBackend) OperatorUserID() string {
+	// TailSocks desktop; see tailsocks_owner.go.
+	if uid, set := localAPIOwner(); set {
+		return uid
+	}
 	opUserName := b.OperatorUserName()
 	if opUserName == "" {
 		return ""
@@ -8514,6 +8556,9 @@ func peerCanProxyDNS(p tailcfg.NodeView) bool {
 	}
 	// If p.Cap is not populated (e.g. older control server), then do the old
 	// thing of searching through services.
+	if !p.Hostinfo().Valid() {
+		return false // TailSocks: Services would panic
+	}
 	services := p.Hostinfo().Services()
 	for _, s := range services.All() {
 		if s.Proto == tailcfg.PeerAPIDNS && s.Port >= 1 {

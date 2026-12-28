@@ -26,7 +26,7 @@ const testGPRuleID = "{7B1B6151-84E6-41A3-8967-62F7F7B45687}"
 
 func TestHostFileNewLines(t *testing.T) {
 	in := []byte("#foo\r\n#bar\n#baz\n")
-	want := []byte("#foo\r\n#bar\r\n#baz\r\n# TailscaleHostsSectionStart\r\n# This section contains MagicDNS entries for Tailscale.\r\n# Do not edit this section manually.\r\n\r\n192.168.1.1 aaron\r\n\r\n# TailscaleHostsSectionEnd\r\n")
+	want := []byte("#foo\r\n#bar\r\n#baz\r\n# TailSocksHostsSectionStart\r\n# This section contains MagicDNS entries for TailSocks.\r\n# Do not edit this section manually.\r\n\r\n192.168.1.1 aaron\r\n\r\n# TailSocksHostsSectionEnd\r\n")
 
 	he := []*HostEntry{
 		&HostEntry{
@@ -44,7 +44,7 @@ func TestHostFileNewLines(t *testing.T) {
 }
 
 func TestHostFileUnchanged(t *testing.T) {
-	in := []byte("#foo\r\n#bar\r\n#baz\r\n# TailscaleHostsSectionStart\r\n# This section contains MagicDNS entries for Tailscale.\r\n# Do not edit this section manually.\r\n\r\n192.168.1.1 aaron\r\n\r\n# TailscaleHostsSectionEnd\r\n")
+	in := []byte("#foo\r\n#bar\r\n#baz\r\n# TailSocksHostsSectionStart\r\n# This section contains MagicDNS entries for TailSocks.\r\n# Do not edit this section manually.\r\n\r\n192.168.1.1 aaron\r\n\r\n# TailSocksHostsSectionEnd\r\n")
 
 	he := []*HostEntry{
 		&HostEntry{
@@ -62,8 +62,8 @@ func TestHostFileUnchanged(t *testing.T) {
 }
 
 func TestHostFileChanged(t *testing.T) {
-	in := []byte("#foo\r\n#bar\r\n#baz\r\n# TailscaleHostsSectionStart\r\n# This section contains MagicDNS entries for Tailscale.\r\n# Do not edit this section manually.\r\n\r\n192.168.1.1 aaron1\r\n\r\n# TailscaleHostsSectionEnd\r\n")
-	want := []byte("#foo\r\n#bar\r\n#baz\r\n# TailscaleHostsSectionStart\r\n# This section contains MagicDNS entries for Tailscale.\r\n# Do not edit this section manually.\r\n\r\n192.168.1.1 aaron1\r\n192.168.1.2 aaron2\r\n\r\n# TailscaleHostsSectionEnd\r\n")
+	in := []byte("#foo\r\n#bar\r\n#baz\r\n# TailSocksHostsSectionStart\r\n# This section contains MagicDNS entries for TailSocks.\r\n# Do not edit this section manually.\r\n\r\n192.168.1.1 aaron1\r\n\r\n# TailSocksHostsSectionEnd\r\n")
+	want := []byte("#foo\r\n#bar\r\n#baz\r\n# TailSocksHostsSectionStart\r\n# This section contains MagicDNS entries for TailSocks.\r\n# Do not edit this section manually.\r\n\r\n192.168.1.1 aaron1\r\n192.168.1.2 aaron2\r\n\r\n# TailSocksHostsSectionEnd\r\n")
 
 	he := []*HostEntry{
 		&HostEntry{

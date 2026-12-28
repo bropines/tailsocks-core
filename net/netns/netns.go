@@ -93,7 +93,8 @@ func Listener(logf logger.Logf, netMon *netmon.Monitor) *net.ListenConfig {
 		panic("netns.Listener called with nil netMon")
 	}
 	if disabled.Load() {
-		return new(net.ListenConfig)
+		// TailSocks desktop: see tunnel_bypass.go.
+		return &net.ListenConfig{Control: tunnelBypassControl(logf, netMon)}
 	}
 	return &net.ListenConfig{Control: control(logf, netMon)}
 }
@@ -133,6 +134,8 @@ func FromDialer(logf logger.Logf, netMon *netmon.Monitor, d *net.Dialer) Dialer 
 	// back into themselves, may still need to honor ALL_PROXY.
 	if !disabled.Load() {
 		setNamespaceControl(d, control(logf, netMon))
+	} else if c := tunnelBypassControl(logf, netMon); c != nil { // TailSocks desktop: see tunnel_bypass.go
+		setNamespaceControl(d, c)
 	}
 	if wrapDialer != nil {
 		return wrapDialer(d)

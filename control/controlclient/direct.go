@@ -40,6 +40,7 @@ import (
 	"tailscale.com/hostinfo"
 	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/logtail"
+	"tailscale.com/net/controladdr"
 	"tailscale.com/net/dnscache"
 	"tailscale.com/net/dnsfallback"
 	"tailscale.com/net/netmon"
@@ -97,6 +98,8 @@ type Direct struct {
 	closeCtx          context.CancelFunc  // cancels closedCtx
 
 	dialPlan ControlDialPlanner // can be nil
+
+	controlAddress *controladdr.Store // TailSocks desktop; can be nil
 
 	mu              syncs.Mutex       // mutex guards the following fields
 	serverLegacyKey key.MachinePublic // original ("legacy") nacl crypto_box-based public key; only used for signRegisterRequest on Windows now
@@ -156,6 +159,7 @@ type Options struct {
 	C2NHandler           http.Handler        // or nil
 	ControlKnobs         *controlknobs.Knobs // or nil to ignore
 	Bus                  *eventbus.Bus       // non-nil, for setting up publishers
+	ControlAddress       *controladdr.Store  // TailSocks desktop; or nil
 
 	SkipStartForTests bool // if true, don't call [Auto.Start] to avoid any background goroutines (for tests only)
 
@@ -329,6 +333,9 @@ func NewDirect(opts Options) (*Direct, error) {
 		LookupIPFallback: dnsfallback.MakeLookupFunc(opts.Logf, netMon),
 		Logf:             opts.Logf,
 	}
+	if opts.ControlAddress != nil { // TailSocks desktop: an interface must stay nil
+		dnsCache.LastAddress = opts.ControlAddress
+	}
 
 	httpc := opts.HTTPTestClient
 	if httpc == nil && runtime.GOOS == "js" {
@@ -389,6 +396,7 @@ func NewDirect(opts Options) (*Direct, error) {
 		dialer:            opts.Dialer,
 		dnsCache:          dnsCache,
 		dialPlan:          opts.DialPlan,
+		controlAddress:    opts.ControlAddress,
 	}
 	c.discoPubKey = opts.DiscoPublicKey
 	c.closedCtx, c.closeCtx = context.WithCancel(context.Background())
@@ -680,7 +688,7 @@ func (c *Direct) doLogin(ctx context.Context, opt loginOpt) (mustRegen bool, new
 
 	c.logf("doLogin(regen=%v, hasUrl=%v)", regen, opt.URL != "")
 	if serverKey.IsZero() {
-		keys, err := loadServerPubKeys(ctx, c.httpc, c.serverURL)
+		keys, err := c.fetchServerKeys(ctx) // TailSocks desktop: see tailsocks_control_lookup.go
 		if err != nil && c.interceptedDial != nil && c.interceptedDial.Load() {
 			c.health.SetUnhealthy(macOSScreenTime, nil)
 		} else {
@@ -1746,6 +1754,8 @@ func (c *Direct) getNoiseClient() (*ts2021.Client, error) {
 			HealthTracker: c.health,
 			ExtraRootCAs:  c.extraRootCAs,
 			DialPlan:      dp,
+
+			ControlAddress: c.controlAddress,
 		})
 		if err != nil {
 			return nil, err

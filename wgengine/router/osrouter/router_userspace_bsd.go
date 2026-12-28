@@ -29,6 +29,11 @@ type userspaceBSDRouter struct {
 	tunname string
 	local   []netip.Prefix
 	routes  map[netip.Prefix]bool
+
+	// D3, macOS only (nil on FreeBSD), see exitroutes_darwin.go.
+	setExitRoutes   func(want4, want6 bool)
+	ownsRoute       func(netip.Prefix) (bool, error)
+	closeExitRoutes func()
 }
 
 func newUserspaceBSDRouter(logf logger.Logf, tundev tun.Device, netMon *netmon.Monitor, health *health.Tracker) (*userspaceBSDRouter, error) {
@@ -144,6 +149,7 @@ func (r *userspaceBSDRouter) Set(cfg *router.Config) (reterr error) {
 		}
 	}
 
+	var exit4, exit6 bool // D3
 	newRoutes := make(map[netip.Prefix]bool)
 	for _, route := range cfg.Routes {
 		if runtime.GOOS != "darwin" && route == tsaddr.TailscaleULARange() {
@@ -152,11 +158,27 @@ func (r *userspaceBSDRouter) Set(cfg *router.Config) (reterr error) {
 			// implicitly. We mustn't try to add/delete it ourselves.
 			continue
 		}
+		if r.setExitRoutes != nil && route.Bits() == 0 {
+			exit4 = exit4 || route.Addr().Is4()
+			exit6 = exit6 || route.Addr().Is6()
+			continue
+		}
 		newRoutes[route] = true
 	}
 	// Delete any preexisting routes.
 	for route := range r.routes {
 		if resetRoutes || !newRoutes[route] {
+			if r.ownsRoute != nil {
+				// D3: macOS would delete another interface's route just as happily.
+				if ours, err := r.ownsRoute(route); err != nil {
+					r.logf("route del skipped, cannot read the routing table: %v: %v", route, err)
+					setErr(err)
+					continue
+				} else if !ours {
+					r.logf("route del skipped, %v is not on %s", route, r.tunname)
+					continue
+				}
+			}
 			net := netipx.PrefixIPNet(route)
 			nip := net.IP.Mask(net.Mask)
 			nstr := fmt.Sprintf("%v/%d", nip, route.Bits())
@@ -191,6 +213,10 @@ func (r *userspaceBSDRouter) Set(cfg *router.Config) (reterr error) {
 		}
 	}
 
+	if r.setExitRoutes != nil {
+		r.setExitRoutes(exit4, exit6)
+	}
+
 	// Store the interface and routes so we know what to change on an update.
 	if reterr == nil {
 		r.local = append([]netip.Prefix{}, cfg.LocalAddrs...)
@@ -201,5 +227,8 @@ func (r *userspaceBSDRouter) Set(cfg *router.Config) (reterr error) {
 }
 
 func (r *userspaceBSDRouter) Close() error {
+	if r.closeExitRoutes != nil {
+		r.closeExitRoutes()
+	}
 	return nil
 }

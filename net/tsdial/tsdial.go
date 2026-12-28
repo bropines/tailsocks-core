@@ -78,6 +78,14 @@ type Dialer struct {
 	// If nil, it's not used.
 	NetstackDialUDP func(context.Context, netip.AddrPort) (net.Conn, error)
 
+	// ExitGuard is TailSocks's exit node kill switch, or nil when it is off.
+	// It must be set before the Dialer is used. See exit_guard.go.
+	ExitGuard *ExitGuard
+
+	exitPath atomic.Pointer[func() ExitPath] // TailSocks: or nil; see exit_path.go
+
+	tunnelSys tunnelSystem // TailSocks desktop: nil except in tests; see tunnel_only.go
+
 	peerClientOnce sync.Once
 	peerClient     *http.Client
 
@@ -86,6 +94,7 @@ type Dialer struct {
 
 	netnsDialerOnce sync.Once
 	netnsDialer     netns.Dialer
+	unproxiedDialer *net.Dialer   // TailSocks: see WithoutProxy
 	sysDial         netx.DialFunc // or nil
 
 	routes atomic.Pointer[bart.Table[bool]] // or nil if UserDial should not use routes. `true` indicates routes that point into the Tailscale interface
@@ -97,6 +106,9 @@ type Dialer struct {
 	// implementation is [ipnlocal.LocalBackend.resolveMagicDNS],
 	// installed at construction time. It is read without holding mu.
 	resolveMagicDNS atomic.Pointer[func(hostname, network string) (_ netip.Addr, ok bool)]
+
+	ownDNS   atomic.Pointer[proxyResolver] // TailSocks: see own_dns.go
+	proxyDoH atomic.Pointer[proxyDoH]      // TailSocks: see proxy_doh.go
 
 	// userDialResolver resolves UserDial names not answered by MagicDNS.
 	// A nil value uses the default resolver. See [Dialer.SetUserDialResolver].
@@ -432,6 +444,10 @@ func (d *Dialer) resolveAddr(_ context.Context, network, addr string) (netip.Add
 // happy eyeballs across address families. The returned slice is
 // non-empty on a nil-error return.
 func (d *Dialer) userDialResolveAll(ctx context.Context, network, addr string) ([]netip.AddrPort, error) {
+	if ipps := resolveLocalhost(network, addr); ipps != nil {
+		return ipps, nil // TailSocks: before the tailnet's names; see localhost.go
+	}
+
 	d.mu.Lock()
 	exitDNSDoH := d.exitDNSDoHBase
 	d.mu.Unlock()
@@ -454,6 +470,11 @@ func (d *Dialer) userDialResolveAll(ctx context.Context, network, addr string) (
 		return nil, err
 	}
 
+	// TailSocks: no name leaves the device when its connection could not.
+	if err := d.ExitGuard.checkResolve(host); err != nil {
+		return nil, err
+	}
+
 	var out []netip.AddrPort
 	if fn := d.userDialResolver.Load(); fn != nil {
 		out, err = (*fn)(ctx, network, host, port)
@@ -461,10 +482,19 @@ func (d *Dialer) userDialResolveAll(ctx context.Context, network, addr string) (
 			return nil, err
 		}
 	} else {
-		// TODO(bradfitz): wire up net/dnscache too.
+		if own := d.ownDNS.Load(); own != nil && (!own.preferExitDNS || exitDNSDoH == "" || !buildfeatures.HasPeerAPIClient) && !d.ExitGuard.asksAllowedResolver(host) {
+			return d.lookupOwn(ctx, own.resolver, network, host, port) // TailSocks
+		}
 
 		var r net.Resolver
-		if buildfeatures.HasUseExitNode && buildfeatures.HasPeerAPIClient && exitDNSDoH != "" {
+		triedPublic := false
+		if dial := d.guardedResolver(host); dial != nil && (exitDNSDoH == "" || !d.ExitGuard.ExitRouteUp()) {
+			// TailSocks: the system's resolver is outside the tunnel. Without the
+			// exit node's route, its own DNS cannot be asked either.
+			triedPublic = true
+			r.PreferGo = true
+			r.Dial = dial
+		} else if buildfeatures.HasUseExitNode && buildfeatures.HasPeerAPIClient && exitDNSDoH != "" {
 			r.PreferGo = true
 			r.Dial = func(ctx context.Context, network, address string) (net.Conn, error) {
 				return &dohConn{
@@ -476,7 +506,7 @@ func (d *Dialer) userDialResolveAll(ctx context.Context, network, addr string) (
 			}
 		}
 
-		ips, err := r.LookupIP(ctx, ipNetOfNetwork(network), host)
+		ips, err := d.lookupWithFallback(ctx, &r, ipNetOfNetwork(network), host, triedPublic)
 		if err != nil {
 			return nil, err
 		}
@@ -586,8 +616,13 @@ func (d *Dialer) SystemDial(ctx context.Context, network, addr string) (net.Conn
 	} else {
 		d.netnsDialerOnce.Do(func() {
 			d.netnsDialer = netns.NewDialer(d.logf, d.netMon)
+			d.unproxiedDialer = netns.NewUnproxiedDialer(d.logf, d.netMon)
 		})
-		c, err = d.netnsDialer.DialContext(ctx, network, addr)
+		if isWithoutProxy(ctx) {
+			c, err = d.unproxiedDialer.DialContext(ctx, network, addr)
+		} else {
+			c, err = d.netnsDialer.DialContext(ctx, network, addr)
+		}
 	}
 	if err != nil {
 		return nil, err
@@ -634,7 +669,11 @@ func (d *Dialer) UserDial(ctx context.Context, network, addr string) (net.Conn, 
 // dial (netstack, peer dialer, system dialer, or std dialer) based
 // on what kind of address ipp is.
 func (d *Dialer) dialOneUser(ctx context.Context, network string, ipp netip.AddrPort) (net.Conn, error) {
-	if d.UseNetstackForIP != nil && d.UseNetstackForIP(ipp.Addr()) {
+	if err := checkDial(ctx, network, ipp); err != nil { // TailSocks desktop: see dial_check.go
+		return nil, err
+	}
+	// TailSocks: an allowed network is not reached through the exit node.
+	if !d.ExitGuard.AllowsDial(ctx, ipp.Addr()) && d.UseNetstackForIP != nil && d.UseNetstackForIP(ipp.Addr()) {
 		if d.NetstackDialTCP == nil || d.NetstackDialUDP == nil {
 			return nil, errors.New("Dialer not initialized correctly")
 		}
@@ -644,6 +683,55 @@ func (d *Dialer) dialOneUser(ctx context.Context, network string, ipp netip.Addr
 		return d.NetstackDialTCP(ctx, ipp)
 	}
 
+	// TailSocks desktop: what is meant for a kernel TUN does not leave
+	// without it; see tunnel_only.go.
+	if d.tunnelOnly() && d.ExitGuard.isRouted(ipp.Addr()) {
+		return d.dialRouted(ctx, network, ipp)
+	}
+
+	// TailSocks: what follows leaves on the device's own network, unless a
+	// kernel TUN carries it (there is no netstack then, and the guard asks
+	// for the route itself). What is dialed directly, the guard also closes
+	// once an exit node is selected; see ExitGuard.Track.
+	g := d.ExitGuard
+	direct := g != nil && (d.UseNetstackForIP != nil || !g.isRouted(ipp.Addr()))
+	if g != nil && !direct && !g.BeforeRoutes && g.Enforcing() {
+		// With a kernel TUN the network map can have a route before the
+		// system does. SystemDial is no substitute: it always goes around
+		// the exit node. The TUN's dial is made here, since another look at
+		// the routes could find different ones.
+		if d.routesIntoTUN(ipp.Addr()) {
+			return d.getPeerDialer().DialContext(ctx, network, ipp.String())
+		}
+		direct = true // the guard still lets an allowed local network through
+	}
+	if direct {
+		if err := g.checkDirectCtx(ctx, ipp.Addr()); err != nil {
+			return nil, err
+		}
+		c, err := d.dialOneUserDirect(ctx, network, ipp)
+		if err != nil {
+			return nil, err
+		}
+		return g.trackCtx(ctx, c, ipp.Addr())
+	}
+	return d.dialOneUserDirect(ctx, network, ipp)
+}
+
+// routesIntoTUN reports whether the routes that were last given to the system
+// lead ip into the TUN. They may be older than the network map. That the
+// system has taken them is not known. (TailSocks)
+func (d *Dialer) routesIntoTUN(ip netip.Addr) bool {
+	routes := d.routes.Load()
+	if routes == nil {
+		return false
+	}
+	into, _ := routes.Lookup(ip.Unmap()) // the guard unmaps it too
+	return into
+}
+
+// dialOneUserDirect is the part of dialOneUser that does not use netstack.
+func (d *Dialer) dialOneUserDirect(ctx context.Context, network string, ipp netip.AddrPort) (net.Conn, error) {
 	if routes := d.routes.Load(); routes != nil {
 		if isTailscaleRoute, _ := routes.Lookup(ipp.Addr()); isTailscaleRoute {
 			// This is a check to prevent userspace mode
@@ -702,6 +790,9 @@ func (d *Dialer) UserDialPlan(ctx context.Context, network, addr string) (ipp ne
 	if err != nil {
 		return netip.AddrPort{}, false, err
 	}
+	if d.UseNetstackForIP != nil && d.ExitGuard.allows(ipp.Addr()) {
+		return ipp, false, nil // TailSocks: as in dialOneUser
+	}
 	if d.UseNetstackForIP != nil && d.UseNetstackForIP(ipp.Addr()) {
 		return ipp, true, nil
 	}
@@ -738,7 +829,14 @@ func (d *Dialer) dialPeerAPI(ctx context.Context, network, addr string) (net.Con
 		}
 		return d.NetstackDialTCP(ctx, ipp)
 	}
-	return d.getPeerDialer().DialContext(ctx, network, addr)
+	// TailSocks: this is for peers only, so ExitGuard.Allow does not apply: a
+	// stranger may have the address of a peer that is gone.
+	if g := d.ExitGuard; !g.isRouted(ipp.Addr()) {
+		if err := g.checkDirect(ipp.Addr()); err != nil {
+			return nil, err
+		}
+	}
+	return d.dialPeer(ctx, network, addr, ipp) // TailSocks desktop: see tunnel_only.go
 }
 
 // getPeerDialer returns the *net.Dialer to use to dial peers (e.g. for peerapi,

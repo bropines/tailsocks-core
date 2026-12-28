@@ -1,10 +1,10 @@
 {
   "toolchain": {
-    "rev": "ee691292343f9e120054d09de48b27f42af2af6c",
-    "sri": "sha256-Qmy06FkeFkjqCo1FLSD9dO7hTvdo/gC2VACJniuiQBU="
+    "rev": "41ed4739f59c4bea76eb6075d81ca1fa469d9cb2",
+    "sri": "sha256-Uahiv64/FblwFVFN/aydHfHbAFezF5FCiaIaFKMOt44="
   },
   "vendor": {
-    "goModSum": "sha256-lfsbRWqd2R9eaD6QlpEffCUdWsZdNnWsgdfZ9DXSDPQ=",
-    "sri": "sha256-LYHh0YE8KVl11M0LL7Lx0+eMjLX2r8kankOyHvd2SSw="
+    "goModSum": "sha256-VBIcklvnzkea+JTJ5oozs+A2K3K7orpxrdhiMJRegfY=",
+    "sri": "sha256-5V8F7gsYr4hgJFsBB8HqZkX9D89rlu6EHZw/RedWKrw="
   }
 }

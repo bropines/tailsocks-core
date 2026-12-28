@@ -24,6 +24,7 @@ import (
 	"golang.org/x/sys/unix"
 	"tailscale.com/feature/buildfeatures"
 	"tailscale.com/net/netaddr"
+	"tailscale.com/tsconst"
 	"tailscale.com/util/lineiter"
 )
 
@@ -225,7 +226,7 @@ func defaultRouteInterfaceProcNetInternal(bufsize int) (string, error) {
 		ip := fields[1]
 		netmask := fields[7]
 
-		if strings.HasPrefix(ifc, "tailscale") ||
+		if tsconst.IsOwnInterfaceName(ifc) || strings.HasPrefix(ifc, "tailscale") ||
 			strings.HasPrefix(ifc, "wg") {
 			continue
 		}

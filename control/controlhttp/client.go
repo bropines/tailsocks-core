@@ -198,6 +198,9 @@ var forceNoise443 = envknob.RegisterBool("TS_FORCE_NOISE_443")
 // order.
 var disablePQHTTPS = envknob.RegisterBool("TS_DISABLE_NOISE_PQ_HTTPS")
 
+// TailSocks offers HTTP first as an explicit alternative to forcing TLS.
+var preferNoiseHTTP = envknob.RegisterBool("TS_PREFER_NOISE_HTTP")
+
 var (
 	metricDialPQHTTPS      = clientmetric.NewCounter("controlhttp_dial_pq_https")
 	metricDialP384HTTPS    = clientmetric.NewCounter("controlhttp_dial_p384_https")
@@ -244,6 +247,9 @@ func isPQOrP384Curve(id tls.CurveID) bool {
 // use HTTPS connections as its underlay connection (double crypto). This can
 // be necessary when networks or middle boxes are messing with port 80.
 func (d *Dialer) forceNoise443() bool {
+	if d.PlainHTTP {
+		return false // TailSocks: port 443 stays the fallback
+	}
 	if runtime.GOOS == "plan9" {
 		// For running demos of Plan 9 in a browser with network relays,
 		// we want to minimize the number of connections we're making.
@@ -346,6 +352,11 @@ func (a *Dialer) dialHostOpt(ctx context.Context, optAddr netip.Addr, optACEHost
 		attempts = append(attempts, dialAttempt{name: "pq-https", u: u443, tlsMode: tlsModePQOrP384})
 		if !forceTLS {
 			attempts = append(attempts, dialAttempt{name: "http", u: u80, tlsMode: tlsModeDefault})
+			// Explicit HTTP Headscale servers and the port 80 preference
+			// start on HTTP but retain both upstream HTTPS fallbacks.
+			if a.PlainHTTP || preferNoiseHTTP() {
+				attempts[0], attempts[1] = attempts[1], attempts[0]
+			}
 		}
 		attempts = append(attempts, dialAttempt{name: "https", u: u443, tlsMode: tlsModeDefault})
 	}

@@ -14,8 +14,10 @@ import (
 	"log"
 	"net"
 	"net/netip"
+	"os"
 	"runtime"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -161,6 +163,14 @@ type Resolver struct {
 	// be added to all log messages printed with this logger.
 	Logf logger.Logf
 
+	// LastAddress, if non-nil, is told what the ordinary lookups find, and
+	// asked once all of them have failed, with the context of the lookup. Its
+	// answer is not cached. TailSocks desktop; see net/controladdr.
+	LastAddress interface {
+		Resolved(host string, ips []netip.Addr)
+		Candidates(ctx context.Context, host string) []netip.Addr
+	}
+
 	sf singleflight.Group[string, ipRes]
 
 	mu      syncs.Mutex
@@ -251,6 +261,53 @@ func SetDebugLoggingEnabled(v bool) {
 	debugLogging.Store(v)
 }
 
+// staticHosts parses TS_STATIC_HOSTS once: comma- or semicolon-separated
+// "host=ip" pairs (an IPv6 address may be wrapped in brackets). It lets the
+// pinned single-host resolver still answer for the proxy host set by the
+// TailSocks app when the control plane is reached through a proxy.
+var staticHosts = sync.OnceValue(func() map[string][]netip.Addr {
+	m := map[string][]netip.Addr{}
+	for _, pair := range strings.FieldsFunc(os.Getenv("TS_STATIC_HOSTS"), func(r rune) bool { return r == ',' || r == ';' }) {
+		host, ipStr, ok := strings.Cut(strings.TrimSpace(pair), "=")
+		if !ok {
+			continue
+		}
+		host = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
+		ipStr = strings.Trim(strings.TrimSpace(ipStr), "[]")
+		ip, err := netip.ParseAddr(ipStr)
+		if host == "" || err != nil {
+			continue
+		}
+		m[host] = append(m[host], ip.Unmap())
+	}
+	return m
+})
+
+// isLocalhost: TailSocks desktop. This name is this computer, whatever a DNS
+// server says (RFC 6761), so nobody is asked. Windows' hosts file does not
+// have it. There Go's resolver would ask the network, and with no answer
+// nothing at localhost was found. With another computer's address, a control
+// server at http://localhost would be there. Names below it can be real, such
+// as in a container network.
+func isLocalhost(host string) bool {
+	return strings.EqualFold(strings.TrimSuffix(host, "."), "localhost")
+}
+
+func pickStaticIPs(ips []netip.Addr) (ip, v6 netip.Addr, allIPs []netip.Addr, err error) {
+	for _, a := range ips {
+		if !ip.IsValid() && a.Is4() {
+			ip = a
+		}
+		if !v6.IsValid() && a.Is6() {
+			v6 = a
+		}
+	}
+	if !ip.IsValid() {
+		ip = v6
+	}
+	return ip, v6, ips, nil
+}
+
 // LookupIP returns the host's primary IP address (either IPv4 or
 // IPv6, but preferring IPv4) and optionally its IPv6 address, if
 // there is both IPv4 and IPv6.
@@ -260,6 +317,13 @@ func SetDebugLoggingEnabled(v bool) {
 func (r *Resolver) LookupIP(ctx context.Context, host string) (ip, v6 netip.Addr, allIPs []netip.Addr, err error) {
 	if r.SingleHostStaticResult != nil {
 		if r.SingleHost != host {
+			// TailSocks: a control connection through an HTTP(S) proxy has to
+			// resolve the PROXY's hostname with this resolver, which is pinned to
+			// the control host. TS_STATIC_HOSTS ("proxy.example=1.2.3.4,...")
+			// carries the app's own pre-resolution for exactly that case.
+			if ips := staticHosts()[strings.ToLower(strings.TrimSuffix(host, "."))]; len(ips) > 0 {
+				return pickStaticIPs(ips)
+			}
 			return zaddr, zaddr, nil, fmt.Errorf("dnscache: unexpected hostname %q doesn't match expected %q", host, r.SingleHost)
 		}
 		for _, naIP := range r.SingleHostStaticResult {
@@ -281,6 +345,9 @@ func (r *Resolver) LookupIP(ctx context.Context, host string) (ip, v6 netip.Addr
 		ip = ip.Unmap()
 		r.dlogf("%q is an IP", host)
 		return ip, zaddr, []netip.Addr{ip}, nil
+	}
+	if isLocalhost(host) {
+		return pickStaticIPs([]netip.Addr{netip.AddrFrom4([4]byte{127, 0, 0, 1}), netip.IPv6Loopback()})
 	}
 
 	if ip, ip6, allIPs, ok := r.lookupIPCache(host); ok {
@@ -305,6 +372,11 @@ func (r *Resolver) LookupIP(ctx context.Context, host string) (ip, v6 netip.Addr
 				}
 			}
 			r.dlogf("error resolving %q: %v", host, res.Err)
+			if r.LastAddress != nil { // TailSocks desktop
+				if ips := r.LastAddress.Candidates(ctx, host); len(ips) > 0 {
+					return pickStaticIPs(ips)
+				}
+			}
 			return zaddr, zaddr, nil, res.Err
 		}
 		r := res.Val
@@ -423,6 +495,9 @@ func (r *Resolver) lookupIP(ctx context.Context, host string) (ip, ip6 netip.Add
 	// Unmap everything; LookupNetIP can return mapped addresses (see #5698)
 	for i := range ips {
 		ips[i] = ips[i].Unmap()
+	}
+	if r.LastAddress != nil && (src == srcForward || src == srcCloud) { // TailSocks desktop
+		r.LastAddress.Resolved(host, ips)
 	}
 
 	have4 := false
@@ -572,6 +647,10 @@ func (dc *dialCall) dialIPs(ctx context.Context, ip netip.Addr, allIPs []netip.A
 func (d *dialer) shouldTryBootstrap(ctx context.Context, err error, dc *dialCall) bool {
 	// No need to do anything when we succeeded.
 	if err == nil {
+		return false
+	}
+
+	if isLocalhost(dc.host) { // TailSocks desktop
 		return false
 	}
 

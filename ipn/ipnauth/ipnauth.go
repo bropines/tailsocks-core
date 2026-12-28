@@ -196,7 +196,7 @@ func (ci *ConnIdentity) IsReadonlyConn(operatorUID string, logf logger.Logf) boo
 		logf("connection from userid %v; is configured operator", uid)
 		return rw
 	}
-	if yes, err := isLocalAdmin(uid); err != nil {
+	if yes, err := adminWithoutProof(uid); err != nil { // TailSocks desktop; see tailsocks_owner.go
 		logf("connection from userid %v; read-only; %v", uid, err)
 		return ro
 	} else if yes {

@@ -154,3 +154,19 @@ func TestUpdateEvent(t *testing.T) {
 		t.Error(err.Error())
 	}
 }
+
+func TestManualProbeDelayedUPnP(t *testing.T) {
+	igd, err := NewTestIGD(t, TestIGDOptions{ManualProbe: true, UPnP: true, UPnPDelay: 600 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer igd.Close()
+	c := newTestClient(t, igd, nil)
+	r, err := c.Probe(t.Context())
+	if err != nil || !r.UPnP {
+		t.Fatalf("delayed discovery: %+v %v", r, err)
+	}
+	if got := igd.stats().numPMPRecv; got != 3 {
+		t.Fatalf("PMP packets=%d, want initial probe and two retries", got)
+	}
+}

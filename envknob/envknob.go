@@ -34,6 +34,7 @@ import (
 	"tailscale.com/feature/buildfeatures"
 	"tailscale.com/kube/kubetypes"
 	"tailscale.com/syncs"
+	"tailscale.com/tsconst"
 	"tailscale.com/types/opt"
 	"tailscale.com/util/testenv"
 	"tailscale.com/version"
@@ -559,7 +560,8 @@ func ApplyDiskConfigError() error { return applyDiskConfigErr }
 // environment variables to a running service in a way similar to modifying
 // /etc/default/tailscaled on Linux.
 //
-// On Windows, you use %ProgramData%\Tailscale\tailscaled-env.txt instead.
+// On Windows, you use %ProgramFiles%\TailSocks\tailscaled-env.txt instead, see
+// [tsconst.AdminFile].
 //
 // On macOS, use one of:
 //
@@ -598,7 +600,7 @@ func ApplyDiskConfig() (err error) {
 		return applyKeyValueEnv(f)
 	}
 
-	names := getPlatformEnvFiles()
+	names := getPlatformEnvFiles(runtime.GOOS)
 	if len(names) == 0 {
 		return nil
 	}
@@ -627,11 +629,11 @@ func ApplyDiskConfig() (err error) {
 // getPlatformEnvFiles returns a list of paths to the current platform's
 // optional tailscaled-env.txt file. It returns an empty list if none is
 // defined for the platform.
-func getPlatformEnvFiles() []string {
-	switch runtime.GOOS {
+func getPlatformEnvFiles(goos string) []string {
+	switch goos {
 	case "windows":
-		return []string{
-			filepath.Join(os.Getenv("ProgramData"), "Tailscale", "tailscaled-env.txt"),
+		if f := tsconst.AdminFile("tailscaled-env.txt"); f != "" {
+			return []string{f}
 		}
 	case "linux":
 		if buildfeatures.HasSynology && distro.Get() == distro.Synology {
@@ -661,7 +663,7 @@ func getPlatformEnvFiles() []string {
 			return candidates
 		} else {
 			// Open source / homebrew variable, running tailscaled-on-macOS.
-			return []string{"/etc/tailscale/tailscaled-env.txt"}
+			return []string{"/etc/tailsocks/tailscaled-env.txt"}
 		}
 	}
 	return nil

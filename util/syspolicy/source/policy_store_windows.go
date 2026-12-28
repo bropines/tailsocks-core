@@ -11,6 +11,7 @@ import (
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
+	"tailscale.com/tsconst"
 	"tailscale.com/util/set"
 	"tailscale.com/util/syspolicy/internal/loggerx"
 	"tailscale.com/util/syspolicy/pkey"
@@ -20,8 +21,8 @@ import (
 
 const (
 	softwareKeyName  = `Software`
-	tsPoliciesSubkey = `Policies\Tailscale`
-	tsIPNSubkey      = `Tailscale IPN` // the legacy key we need to fallback to
+	tsPoliciesSubkey = `Policies\` + tsconst.OwnName
+	tsIPNSubkey      = tsconst.OwnName + ` IPN` // the legacy key we need to fallback to
 )
 
 var (

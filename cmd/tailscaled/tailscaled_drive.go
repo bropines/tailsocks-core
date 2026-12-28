@@ -10,6 +10,7 @@ import (
 	"fmt"
 
 	"tailscale.com/drive/driveimpl"
+	"tailscale.com/net/tsdial"
 	"tailscale.com/tsd"
 	"tailscale.com/types/logger"
 	"tailscale.com/wgengine"
@@ -19,7 +20,12 @@ func init() {
 	subCommands["serve-taildrive"] = &serveDriveFunc
 
 	hookSetSysDrive.Set(func(sys *tsd.System, logf logger.Logf) {
-		sys.Set(driveimpl.NewFileSystemForRemote(logf))
+		sys.Set(driveimpl.NewFileSystemForRemote(logf, func() *tsdial.Dialer {
+			if d, ok := sys.Dialer.GetOK(); ok {
+				return d
+			}
+			return nil
+		}))
 	})
 	hookSetWgEnginConfigDrive.Set(func(conf *wgengine.Config, logf logger.Logf) {
 		conf.DriveForLocal = driveimpl.NewFileSystemForLocal(logf)

@@ -50,7 +50,9 @@ import (
 	"tailscale.com/logpolicy"
 	"tailscale.com/net/dns"
 	"tailscale.com/net/netmon"
+	"tailscale.com/net/tsdial"
 	"tailscale.com/net/tstun"
+	"tailscale.com/tsconst"
 	wintunconst "tailscale.com/tsconst/wintun"
 	"tailscale.com/tsd"
 	"tailscale.com/types/logger"
@@ -93,7 +95,7 @@ func init() {
 	}
 }
 
-const serviceName = "Tailscale"
+const serviceName = tsconst.OwnName
 
 // Application-defined command codes between 128 and 255
 // See https://web.archive.org/web/20221007222822/https://learn.microsoft.com/en-us/windows/win32/api/winsvc/nf-winsvc-controlservice
@@ -169,6 +171,7 @@ var syslogf logger.Logf = logger.Discard
 func runWindowsService(pol *logpolicy.Policy) error {
 	go func() {
 		logger.Logf(log.Printf).JSON(1, "SupportInfo", osdiag.SupportInfo(osdiag.LogSupportInfoReasonStartup))
+		reportSideloadingState()
 	}()
 
 	if syslog, err := eventlog.Open(serviceName); err == nil {
@@ -396,7 +399,12 @@ func beWindowsSubprocess() bool {
 	}
 	sys.Set(netMon)
 
-	sys.Set(driveimpl.NewFileSystemForRemote(log.Printf))
+	sys.Set(driveimpl.NewFileSystemForRemote(log.Printf, func() *tsdial.Dialer {
+		if d, ok := sys.Dialer.GetOK(); ok {
+			return d
+		}
+		return nil
+	}))
 
 	publicLogID, _ := logid.ParsePublicID(logID)
 	err = startIPNServer(ctx, log.Printf, publicLogID, sys)

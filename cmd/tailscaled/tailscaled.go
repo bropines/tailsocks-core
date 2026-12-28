@@ -49,6 +49,7 @@ import (
 	"tailscale.com/net/dnsfallback"
 	"tailscale.com/net/netmon"
 	"tailscale.com/net/netns"
+	"tailscale.com/net/tsaddr"
 	"tailscale.com/net/tsdial"
 	"tailscale.com/net/tstun"
 	"tailscale.com/paths"
@@ -75,7 +76,7 @@ func defaultTunName() string {
 	case "openbsd":
 		return "tun"
 	case "windows":
-		return "Tailscale"
+		return tsconst.OwnName
 	case "darwin":
 		// "utun" is recognized by wireguard-go/tun/tun_darwin.go
 		// as a magic value that uses/creates any free number.
@@ -222,7 +223,7 @@ func main() {
 	flag.StringVar(&args.statedir, "statedir", "", "path to directory for storage of config state, TLS certs, temporary incoming Taildrop files, etc. If empty, it's derived from --state when possible.")
 	flag.StringVar(&args.socketpath, "socket", paths.DefaultTailscaledSocket(), "path of the service unix socket")
 	if runtime.GOOS == "windows" {
-		flag.Func("windows-mode", `how tailscaled is being run: "" (the default) is the Tailscale service or an administrator standing in for it, which must use the default --socket; "dev" is a developer running tailscaled by hand, which listens on \\.\pipe\tailscale-<user SID> by default and only accepts connections from that user`, func(s string) error {
+		flag.Func("windows-mode", `how tailscaled is being run: "" (the default) is the Tailscale service or an administrator standing in for it, which must use the default --socket; "dev" is a developer running tailscaled by hand, which listens on \\.\pipe\tailsocks-tailscaled-<user SID> by default and only accepts connections from that user`, func(s string) error {
 			args.windowsMode = tsconst.WindowsMode(s)
 			return nil
 		})
@@ -449,7 +450,7 @@ func ipnServerOpts() (o serverOptions) {
 	// If an absolute --state is provided but not --statedir, try to derive
 	// a state directory.
 	if o.VarRoot == "" && filepath.IsAbs(args.statepath) {
-		if dir := filepath.Dir(args.statepath); strings.EqualFold(filepath.Base(dir), "tailscale") {
+		if dir := filepath.Dir(args.statepath); tsconst.IsStateDirName(filepath.Base(dir)) {
 			o.VarRoot = dir
 		}
 	}
@@ -476,6 +477,11 @@ var debugMux *http.ServeMux
 
 func run() (err error) {
 	var logf logger.Logf = log.Printf
+
+	// TailSocks: before anything that needs the network; see cleanup_rules.go.
+	if done, err := cleanUpRules(logf); done {
+		return err
+	}
 
 	// Install an event bus as early as possible, so that it's
 	// available universally when setting up everything else.
@@ -513,6 +519,11 @@ func run() (err error) {
 			return fmt.Errorf("netmon.New: %w", err)
 		}
 		sys.Set(netMon)
+		// TailSocks: netlink is closed to an app's processes, so this monitor
+		// runs on the ten-minute polling fallback and would notice a network
+		// change long after it mattered. The app knows at once and wakes it
+		// with a signal; see fix_android_netmon.go.
+		setAndroidNetMon(netMon)
 	}
 
 	var publicLogID logid.PublicID
@@ -562,11 +573,20 @@ func run() (err error) {
 	if envknob.Bool("TS_PLEASE_PANIC") {
 		panic("TS_PLEASE_PANIC asked us to panic")
 	}
+	// TailSocks desktop: before anything is cleaned up or changed; see
+	// other_clients.go.
+	if err := refuseOtherClients(args.tunname); err != nil {
+		return err
+	}
 	// Always clean up, even if we're going to run the server. This covers cases
 	// such as when a system was rebooted without shutting down, or tailscaled
 	// crashed, and would for example restore system DNS configuration.
-	dns.CleanUp(logf, netMon, sys.Bus.Get(), sys.HealthTracker.Get(), args.tunname)
-	router.CleanUp(logf, netMon, args.tunname)
+	// TailSocks desktop: but not where this start can only harm; see
+	// cleanup_userspace.go.
+	if !skipStartCleanUp(runtime.GOOS, args.tunname, args.cleanUp) {
+		dns.CleanUp(logf, netMon, sys.Bus.Get(), sys.HealthTracker.Get(), args.tunname)
+		router.CleanUp(logf, netMon, args.tunname)
+	}
 	// If the cleanUp flag was passed, then exit.
 	if args.cleanUp {
 		return nil
@@ -614,6 +634,8 @@ func startIPNServer(ctx context.Context, logf logger.Logf, logID logid.PublicID,
 	if err != nil {
 		return fmt.Errorf("safesocket.Listen: %v", err)
 	}
+	// TailSocks: on Android only root, the daemon and the app may call.
+	ln = guardLocalAPIListener(logf, ln, args.socketpath)
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -718,6 +740,13 @@ func getLocalBackend(ctx context.Context, logf logger.Logf, logID logid.PublicID
 	}
 
 	dialer := &tsdial.Dialer{Logf: logf} // mutated below (before used)
+	// TailSocks: the exit node kill switch, nil when it is off; see
+	// exit_guard.go. The proxies start dialing before there is a backend.
+	guard, err := newExitGuard(logf, sys)
+	if err != nil {
+		return nil, err
+	}
+	dialer.ExitGuard = guard
 	dialer.SetBus(sys.Bus.Get())
 	sys.Set(dialer)
 
@@ -743,6 +772,9 @@ func getLocalBackend(ctx context.Context, logf logger.Logf, logID logid.PublicID
 		}
 	}
 
+	if err := configureProxyDNS(dialer, sys, onlyNetstack, androidVPNMode); err != nil {
+		return nil, err
+	}
 	if startProxy != nil {
 		go startProxy(logf, dialer)
 	}
@@ -772,12 +804,17 @@ func getLocalBackend(ctx context.Context, logf logger.Logf, logID logid.PublicID
 	if err != nil {
 		return nil, fmt.Errorf("ipnlocal.NewLocalBackend: %w", err)
 	}
-	if onlyNetstack {
+	if onlyNetstack || androidVPNMode {
 		dialer.UseNetstackForIP = func(ip netip.Addr) bool {
+			if ip == tsaddr.TailscaleServiceIP() || ip == tsaddr.TailscaleServiceIPv6() {
+				return true
+			}
 			_, ok := lb.PeerForIP(ip)
 			return ok
 		}
 	}
+	attachExitGuard(dialer.ExitGuard, lb)
+	dialer.SetExitPathFunc(lb.ExitPath) // TailSocks: for the HTTP proxy
 	lb.SetVarRoot(opts.VarRoot)
 	if logPol != nil {
 		lb.SetLogFlusher(logPol.Logtail.StartFlush)
@@ -882,8 +919,12 @@ func tryEngine(logf logger.Logf, sys *tsd.System, name string) (onlyNetstack boo
 	sys.HealthTracker.Get().SetMetricsRegistry(sys.UserMetricsRegistry())
 
 	onlyNetstack = name == "userspace-networking"
+	// TailSocks: a VpnService-owned device behaves like userspace-networking
+	// with a real TUN attached; see android_vpn.go.
+	androidVPNMode = name == androidVPNTunName
 	netstackSubnetRouter := onlyNetstack // but mutated later on some platforms
-	netns.SetEnabled(!onlyNetstack)
+	netns.SetEnabled(!onlyNetstack && !androidVPNMode)
+	setTunnelBypass(logf, onlyNetstack && !androidVPNMode) // TailSocks desktop: see tunnel_bypass.go
 
 	if buildfeatures.HasBird && args.birdSocketPath != "" {
 		conf.BIRDSocket = args.birdSocketPath
@@ -902,7 +943,11 @@ func tryEngine(logf logger.Logf, sys *tsd.System, name string) (onlyNetstack boo
 			}
 		}
 	} else {
-		dev, devName, err := tstunNew(logf, name)
+		newTUN := tstunNew
+		if androidVPNMode {
+			newTUN = newAndroidVPNTUN
+		}
+		dev, devName, err := newTUN(logf, name)
 		if err != nil {
 			tstun.Diagnose(logf, name, err)
 			return false, fmt.Errorf("tstun.New(%q): %w", name, err)
@@ -927,10 +972,16 @@ func tryEngine(logf logger.Logf, sys *tsd.System, name string) (onlyNetstack boo
 			netmon.SetTailscaleInterfaceProps(devName, 0)
 		}
 
-		r, err := router.New(logf, dev, sys.NetMon.Get(), sys.HealthTracker.Get(), sys.Bus.Get())
-		if err != nil {
-			dev.Close()
-			return false, fmt.Errorf("creating router: %w", err)
+		var r router.Router
+		if androidVPNMode {
+			// The VpnService.Builder installed the routes; see android_vpn.go.
+			r = &androidVPNRouter{logf: logf}
+		} else {
+			r, err = router.New(logf, dev, sys.NetMon.Get(), sys.HealthTracker.Get(), sys.Bus.Get())
+			if err != nil {
+				dev.Close()
+				return false, fmt.Errorf("creating router: %w", err)
+			}
 		}
 
 		d, err := dns.NewOSConfigurator(logf, sys.HealthTracker.Get(), sys.Bus.Get(), sys.PolicyClientOrDefault(), sys.ControlKnobs(), devName)

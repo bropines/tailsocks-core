@@ -953,14 +953,42 @@ func TestDialPreferenceOrder(t *testing.T) {
 		httpFail              bool          // HTTP returns 500
 		httpHangAfterUpgrade  bool          // HTTP hangs after 101 Switching Protocols
 		dropLargeClientHello  bool          // middlebox drops TLS ClientHello > 1000 bytes
-		forceNoise443Env      bool          // TS_FORCE_NOISE_443=1
-		disablePQHTTPSEnv     bool          // TS_DISABLE_NOISE_PQ_HTTPS=1
+		plainHTTP             bool
+		preferHTTPEnv         bool
+		forceNoise443Env      bool // TS_FORCE_NOISE_443=1
+		disablePQHTTPSEnv     bool // TS_DISABLE_NOISE_PQ_HTTPS=1
 		want                  outcome
 		wantErrContains       []string
 		wantHTTPNotDialed     bool
 		wantHTTPSNotDialed    bool
 		wantNoFallbackWait    bool // verify we didn't wait for fallback timeout
 	}{
+		{
+			name:               "tailsocks_plain_headscale_even_when_https_works",
+			plainHTTP:          true,
+			forceNoise443Env:   true,
+			want:               wantHTTP,
+			wantHTTPSNotDialed: true,
+		},
+		{
+			name:               "tailsocks_http_first",
+			preferHTTPEnv:      true,
+			want:               wantHTTP,
+			wantHTTPSNotDialed: true,
+		},
+		{
+			name:              "tailsocks_forced_tls_wins",
+			preferHTTPEnv:     true,
+			forceNoise443Env:  true,
+			want:              wantPQHTTPS,
+			wantHTTPNotDialed: true,
+		},
+		{
+			name:          "tailsocks_http_error_keeps_preferred_https",
+			preferHTTPEnv: true,
+			httpFail:      true,
+			want:          wantPQHTTPS,
+		},
 		{
 			name:              "pq_https_preferred",
 			want:              wantPQHTTPS,
@@ -1046,6 +1074,9 @@ func TestDialPreferenceOrder(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			if tt.preferHTTPEnv {
+				envknob.SetenvForTest(t, "TS_PREFER_NOISE_HTTP", "1")
+			}
 			if tt.forceNoise443Env {
 				envknob.SetenvForTest(t, "TS_FORCE_NOISE_443", "1")
 			}
@@ -1176,6 +1207,7 @@ func TestDialPreferenceOrder(t *testing.T) {
 					Clock:                tstime.StdClock{},
 					HealthTracker:        health.NewTracker(eventbustest.NewBus(t)),
 				}
+				d.PlainHTTP = tt.plainHTTP
 				if tt.httpsDisabled {
 					d.HTTPSPort = NoPort
 				}

@@ -1,4 +1,4 @@
-# Run TestMatrix from tstest/natlab/vmtest/matrix_generated_test.go on weekends
+# Run TestMatrix from tstest/natlab/vmtest/matrix_generated_test.go on demand
 # for flake detection. All subtests run sequentially on a single runner to keep
 # resource usage low.
 #
@@ -11,10 +11,6 @@ name: "natlab-matrix"
 
 on:
   workflow_dispatch:
-  schedule:
-    - cron: "3 1-23/2 * * 6" # Saturday from 01:03 UTC (Friday evening Pacific), every 2h
-    - cron: "3 */2   * * 0"  # all day Sunday, every 2h
-    - cron: "3 1-5/2 * * 1"  # Monday until 05:03 UTC (early morning London), every 2h
 
 jobs:
   test:

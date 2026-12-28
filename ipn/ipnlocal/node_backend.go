@@ -30,6 +30,7 @@ import (
 	"tailscale.com/types/logger"
 	"tailscale.com/types/mapx"
 	"tailscale.com/types/netmap"
+	"tailscale.com/types/opt"
 	"tailscale.com/types/views"
 	"tailscale.com/util/dnsname"
 	"tailscale.com/util/eventbus"
@@ -186,6 +187,10 @@ type nodeBackend struct {
 	// Begin/Commit mutations must be serialized, which we do by only
 	// mutating it with mu held.
 	routeMgr *routemanager.RouteManager
+
+	// acceptRoutes is TailSocks's copy of the last routePrefs.RouteAll,
+	// empty before the first; see LocalBackend.TailnetAddr.
+	acceptRoutes opt.Bool
 }
 
 func newNodeBackend(ctx context.Context, logf logger.Logf, bus *eventbus.Bus) *nodeBackend {
@@ -1066,6 +1071,7 @@ func (nb *nodeBackend) updateRouteManagerPrefs(p routePrefs) routemanager.PeersW
 		RouteAll:         p.RouteAll,
 	})
 	rt.SetTailnetConfig(routemanager.TailnetConfig{OneCGNAT: p.OneCGNAT})
+	nb.acceptRoutes.Set(p.RouteAll) // TailSocks
 	res := rt.Commit()
 	return res.AllowedIPs
 }

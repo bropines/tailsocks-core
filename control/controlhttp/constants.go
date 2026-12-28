@@ -65,6 +65,14 @@ type Dialer struct {
 	// If "none" (NoPort), HTTPS is disabled.
 	HTTPSPort string
 
+	// PlainHTTP is whether the control server was given as http://. TailSocks:
+	// port 443 is then only the fallback, whatever would force it. It is the
+	// port of a server that may have no HTTPS at all: ts2021 leaves HTTPSPort
+	// empty for localhost and private IP addresses only, not for names or
+	// 100.64.0.0/10. And each dial forces it for the two minutes after, so
+	// that retries never came back to HTTP.
+	PlainHTTP bool
+
 	// Dialer is the dialer used to make outbound connections.
 	//
 	// If not specified, this defaults to net.Dialer.DialContext.

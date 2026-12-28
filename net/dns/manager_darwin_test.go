@@ -68,7 +68,7 @@ func TestSetDNS(t *testing.T) {
 			},
 			fileContents: map[string]string{
 				"ts.net":           macResolverFileHeader + "nameserver 100.100.100.100\n",
-				"search.tailscale": macResolverFileHeader + "search tail1234.ts.net\n",
+				"search.tailsocks": macResolverFileHeader + "search tail1234.ts.net\n",
 			},
 		},
 	}

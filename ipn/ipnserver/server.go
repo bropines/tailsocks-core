@@ -253,6 +253,10 @@ func (e inUseOtherUserError) Unwrap() error { return e.error }
 //
 // s.mu must be held.
 func (s *Server) checkConnIdentityLocked(ci ipnauth.Actor) error {
+	// TailSocks: a tailscaled with an owner lets nobody else in.
+	if err := checkOwner(envknob.String(ownerEnv), envknob.GOOS(), ci); err != nil {
+		return inUseOtherUserError{err}
+	}
 	// If clients are already connected, verify they're the same user.
 	// This mostly matters on Windows at the moment.
 	if len(s.activeReqs) > 0 {

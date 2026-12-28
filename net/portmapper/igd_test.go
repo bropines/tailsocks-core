@@ -13,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"tailscale.com/net/netaddr"
 	"tailscale.com/net/netmon"
@@ -35,9 +36,11 @@ type TestIGD struct {
 
 	// do* will log which packets are sent, but will not reply to unexpected packets.
 
-	doPMP  bool
-	doPCP  bool
-	doUPnP bool
+	doPMP       bool
+	doPCP       bool
+	doUPnP      bool
+	manualProbe bool
+	upnpDelay   time.Duration
 
 	mu       sync.Mutex // guards below
 	counters igdCounters
@@ -45,9 +48,11 @@ type TestIGD struct {
 
 // TestIGDOptions are options
 type TestIGDOptions struct {
-	PMP  bool
-	PCP  bool
-	UPnP bool // TODO: more options for 3 flavors of UPnP services
+	ManualProbe bool
+	UPnPDelay   time.Duration
+	PMP         bool
+	PCP         bool
+	UPnP        bool // TODO: more options for 3 flavors of UPnP services
 }
 
 type igdCounters struct {
@@ -68,9 +73,11 @@ type igdCounters struct {
 func NewTestIGD(tb testenv.TB, t TestIGDOptions) (*TestIGD, error) {
 	logf := tstest.WhileTestRunningLogger(tb)
 	d := &TestIGD{
-		doPMP:  t.PMP,
-		doPCP:  t.PCP,
-		doUPnP: t.UPnP,
+		doPMP:       t.PMP,
+		doPCP:       t.PCP,
+		doUPnP:      t.UPnP,
+		manualProbe: t.ManualProbe,
+		upnpDelay:   t.UPnPDelay,
 	}
 	d.logf = func(msg string, args ...any) {
 		// Don't log after the device has closed;
@@ -158,6 +165,7 @@ func (d *TestIGD) serveUPnPDiscovery() {
 			d.inc(&d.counters.numUPnPDiscoRecv)
 			resPkt := fmt.Appendf(nil, "HTTP/1.1 200 OK\r\nCACHE-CONTROL: max-age=120\r\nST: urn:schemas-upnp-org:device:InternetGatewayDevice:1\r\nUSN: uuid:bee7052b-49e8-3597-b545-55a1e38ac11::urn:schemas-upnp-org:device:InternetGatewayDevice:1\r\nEXT:\r\nSERVER: Tailscale-Test/1.0 UPnP/1.1 MiniUPnPd/2.2.1\r\nLOCATION: %s\r\nOPT: \"http://schemas.upnp.org/upnp/1/0/\"; ns=01\r\n01-NLS: 1627958564\r\nBOOTID.UPNP.ORG: 1627958564\r\nCONFIGID.UPNP.ORG: 1337\r\n\r\n", d.ts.URL+"/rootDesc.xml")
 			if d.doUPnP {
+				time.Sleep(d.upnpDelay)
 				_, err = d.upnpConn.WriteTo(resPkt, src)
 				if err != nil {
 					d.inc(&d.counters.numFailedWrites)
@@ -272,9 +280,10 @@ func newTestClient(t *testing.T, igd *TestIGD, bus *eventbus.Bus) *Client {
 	}
 	var c *Client
 	c = NewClient(Config{
-		Logf:     tstest.WhileTestRunningLogger(t),
-		NetMon:   netmon.NewStatic(),
-		EventBus: bus,
+		ManualProbe: igd.manualProbe,
+		Logf:        tstest.WhileTestRunningLogger(t),
+		NetMon:      netmon.NewStatic(),
+		EventBus:    bus,
 		OnChange: func() { // TODO(creachadair): Remove.
 			t.Logf("port map changed")
 			t.Logf("have mapping: %v", c.HaveMapping())

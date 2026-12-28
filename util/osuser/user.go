@@ -101,6 +101,16 @@ func lookup(usernameOrUID string, std lookupStd, wantShell bool) (*user.User, st
 		return u, shell, nil
 	}
 
+	// Tailsocks: Android has no passwd database and no getent; os/user
+	// does not implement lookups there. See android.go.
+	if runtime.GOOS == "android" {
+		u, err := lookupAndroid(usernameOrUID)
+		if err != nil {
+			return nil, "", err
+		}
+		return u, AndroidShell, nil
+	}
+
 	if runtime.GOOS == "plan9" {
 		return &user.User{
 			Uid:      "0",
