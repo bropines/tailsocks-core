@@ -141,7 +141,7 @@ func tellExitGate(socket string, selected, lan bool) error {
 		Version  int    `json:"version"`
 		Method   string `json:"method"`
 		Selected bool   `json:"selected"`
-		LAN      bool   `json:"lan,omitempty"`
+		LAN      bool   `json:"lan,omitzero"`
 	}{1, "exit-node", selected, lan})
 	if err != nil {
 		return err

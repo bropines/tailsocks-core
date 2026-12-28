@@ -54,10 +54,10 @@ func (h *handOff) give(t *testing.T, src, dst netip.AddrPort) net.Conn {
 	return peer
 }
 
-func (h *handOff) waiting(l *handOffListener) int {
+func (h *handOff) waiting(ln *handOffListener) int {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return len(l.waiting)
+	return len(ln.waiting)
 }
 
 func wantClosed(t *testing.T, what string, c net.Conn) {
@@ -94,13 +94,13 @@ func TestHandOffWhich(t *testing.T) {
 		}
 	}
 	check(false)
-	l := h.listen()
+	ln := h.listen()
 	check(true)
 	h.ownAddr = func(netip.Addr) netip.Addr { return netip.Addr{} }
 	if take, ours := h.handler(handOffPeer4, toSelf4()); take != nil || ours {
 		t.Error("taken without an address of this node's own")
 	}
-	h.end(l)
+	h.end(ln)
 	check(false)
 }
 
@@ -136,8 +136,8 @@ func TestHandOffHook(t *testing.T) {
 	if take, ours := ns.GetTCPHandlerForFlow(handOffPeer4, toSelf4()); take != nil || !ours || asked != 1 {
 		t.Errorf("without a listener the other hook does not decide: %v %v, asked %d", take != nil, ours, asked)
 	}
-	l := h.listen()
-	defer h.end(l)
+	ln := h.listen()
+	defer h.end(ln)
 	if take, ours := ns.GetTCPHandlerForFlow(handOffPeer4, toSelf4()); take == nil || !ours || asked != 1 {
 		t.Errorf("with a listener: %v %v, the other hook was asked %d times", take != nil, ours, asked)
 	}
@@ -150,12 +150,12 @@ func TestHandOffHook(t *testing.T) {
 func TestHandOffLimits(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := testHandOff(t)
-		l := h.listen()
+		ln := h.listen()
 		var peers []net.Conn
 		var ids []string
 		for range handOffMost {
 			peers = append(peers, h.give(t, handOffPeer4, toSelf4()))
-			ids = append(ids, (<-l.lines).ID)
+			ids = append(ids, (<-ln.lines).ID)
 		}
 		wantClosed(t, "one too many", h.give(t, handOffPeer4, toSelf4()))
 		c, done := h.accept(ids[0]) // CONTROL: it waits, and then has no limit
@@ -166,16 +166,16 @@ func TestHandOffLimits(t *testing.T) {
 			t.Fatal("accepted twice")
 		}
 		h.give(t, handOffPeer4, toSelf4()) // there is room again
-		<-l.lines
+		<-ln.lines
 
 		time.Sleep(handOffWait - time.Millisecond)
 		synctest.Wait()
-		if n := h.waiting(l); n != handOffMost {
+		if n := h.waiting(ln); n != handOffMost {
 			t.Errorf("right before the end %d wait", n)
 		}
 		time.Sleep(2 * time.Millisecond)
 		synctest.Wait()
-		if n := h.waiting(l); n != 0 {
+		if n := h.waiting(ln); n != 0 {
 			t.Errorf("after the end %d wait", n)
 		}
 		wantClosed(t, "nobody came", peers[1])
@@ -185,7 +185,7 @@ func TestHandOffLimits(t *testing.T) {
 		handOffSend(t, "x", c, peers[0])
 		done()
 		wantClosed(t, "accepted and done", peers[0])
-		h.end(l)
+		h.end(ln)
 	})
 }
 
@@ -193,15 +193,15 @@ func TestHandOffLimits(t *testing.T) {
 func TestHandOffNotRead(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := testHandOff(t)
-		l := h.listen()
-		defer h.end(l)
+		ln := h.listen()
+		defer h.end(ln)
 		for range handOffMost {
 			h.give(t, handOffPeer4, toSelf4())
 		}
 		time.Sleep(2 * handOffWait)
 		synctest.Wait()
 		wantClosed(t, "its line does not fit", h.give(t, handOffPeer4, toSelf4()))
-		if h.waiting(l) != 0 {
+		if h.waiting(ln) != 0 {
 			t.Error("it waits without a line")
 		}
 	})
@@ -256,16 +256,16 @@ type handOffStream struct {
 	r   *bufio.Reader
 }
 
-func (s handOffStream) next(t *testing.T) (l handOffLine) {
+func (s handOffStream) next(t *testing.T) (ln handOffLine) {
 	t.Helper()
 	line, err := s.r.ReadBytes('\n')
 	if err == nil {
-		err = json.Unmarshal(line, &l)
+		err = json.Unmarshal(line, &ln)
 	}
 	if err != nil {
 		t.Fatalf("the next line: %q, %v", line, err)
 	}
-	return l
+	return ln
 }
 
 func handOffListen(t *testing.T, url string) handOffStream {
@@ -275,8 +275,8 @@ func handOffListen(t *testing.T, url string) handOffStream {
 		t.Fatalf("listen: %s", res.Status)
 	}
 	s := handOffStream{res, bufio.NewReader(res.Body)}
-	if l := s.next(t); l != (handOffLine{Ready: true}) {
-		t.Fatalf("the first line: %+v", l)
+	if msg := s.next(t); msg != (handOffLine{Ready: true}) {
+		t.Fatalf("the first line: %+v", msg)
 	}
 	return s
 }
@@ -309,8 +309,8 @@ func TestHandOffConnection(t *testing.T) {
 		t.Errorf("the line: %+v", line)
 	}
 	other := h.give(t, handOffPeer6, netip.AddrPortFrom(handOffSelf6, remoteManagementPort))
-	if l := s.next(t); l.Src != handOffPeer6.String() || l.ID == line.ID {
-		t.Errorf("the second line: %+v", l)
+	if msg := s.next(t); msg.Src != handOffPeer6.String() || msg.ID == line.ID {
+		t.Errorf("the second line: %+v", msg)
 	}
 
 	layer := handOffAccept(t, url, line.ID)
@@ -365,16 +365,16 @@ func TestHandOffEnds(t *testing.T) {
 // A connection that began with one listener is not given to the next.
 func TestHandOffOldListener(t *testing.T) {
 	h := testHandOff(t)
-	l := h.listen()
+	ln := h.listen()
 	take, _ := h.handler(handOffPeer4, toSelf4())
-	h.end(l)
-	l = h.listen()
-	defer h.end(l)
+	h.end(ln)
+	ln = h.listen()
+	defer h.end(ln)
 	peer, ourEnd := net.Pipe()
 	defer peer.Close()
 	take(ourEnd)
 	wantClosed(t, "of the old listener", peer)
-	if h.waiting(l) != 0 || len(l.lines) != 0 {
+	if h.waiting(ln) != 0 || len(ln.lines) != 0 {
 		t.Error("the next listener has it")
 	}
 }

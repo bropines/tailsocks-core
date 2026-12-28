@@ -33,9 +33,9 @@ func (c *lanClocks) goOn(awake, sleep time.Duration) {
 func newLANSleepTest(t *testing.T, cfg lanConfig) (*lanTest, *lanClocks) {
 	c := &lanClocks{now: lanaddr.Clocks{time.Hour, 2 * time.Hour, 3 * time.Hour}}
 	cfg.Addresses = []lanaddr.Address{lanV4, lanBr}
-	l := newLANTest(t, cfg)
-	l.p.sleep.read = c.read
-	return l, c
+	fixture := newLANTest(t, cfg)
+	fixture.p.sleep.read = c.read
+	return fixture, c
 }
 
 // Nobody has told that this computer was asleep. Each of these stays open if
@@ -44,35 +44,35 @@ func newLANSleepTest(t *testing.T, cfg lanConfig) (*lanTest, *lanClocks) {
 // and with "return" or an older layer, all of it goes on.
 func TestLANNoticesSleep(t *testing.T) {
 	before := lanaddr.Clocks{time.Hour, 2 * time.Hour, 3 * time.Hour}
-	checks := map[string]func(l *lanTest) (refused bool){
-		"a connection": func(l *lanTest) bool {
-			c := l.dial(lanV4, 41001, "192.168.1.9")
+	checks := map[string]func(fixture *lanTest) (refused bool){
+		"a connection": func(fixture *lanTest) bool {
+			c := fixture.dial(lanV4, 41001, "192.168.1.9")
 			if c == nil {
-				l.t.Fatal("there is no listener")
+				fixture.t.Fatal("there is no listener")
 			}
 			defer c.Close()
 			got := make(chan error, 1)
-			go func() { _, err := l.served[0][0].Accept(); got <- err }()
+			go func() { _, err := fixture.served[0][0].Accept(); got <- err }()
 			select {
 			case err := <-got:
 				return err != nil
 			case <-time.After(5 * time.Second):
-				l.t.Fatal("neither accepted nor closed")
+				fixture.t.Fatal("neither accepted nor closed")
 				return false
 			}
 		},
-		"a UDP port": func(l *lanTest) bool {
+		"a UDP port": func(fixture *lanTest) bool {
 			pc, err := proxyUDPListen(&lanTestConn{nil, netip.MustParseAddrPort("192.168.1.5:41001"), netip.MustParseAddrPort("192.168.1.9:50000")})
 			if err == nil {
 				pc.Close()
 			}
-			return err != nil && len(l.udp) == 0 && (strings.Contains(err.Error(), "asleep") || strings.Contains(err.Error(), "another interface"))
+			return err != nil && len(fixture.udp) == 0 && (strings.Contains(err.Error(), "asleep") || strings.Contains(err.Error(), "another interface"))
 		},
-		"the state": func(l *lanTest) bool {
-			s := l.p.answer()
+		"the state": func(fixture *lanTest) bool {
+			s := fixture.p.answer()
 			return !s.Addresses[0].Open && !s.Addresses[1].Open
 		},
-		"a look": func(l *lanTest) bool { l.p.look(false); return l.p.at[0].open == nil },
+		"a look": func(fixture *lanTest) bool { fixture.p.look(false); return fixture.p.at[0].open == nil },
 	}
 	for name, check := range checks {
 		for _, tt := range []struct {
@@ -90,30 +90,30 @@ func TestLANNoticesSleep(t *testing.T) {
 			{"with return", lanConfig{Clocks: before, Return: true}, time.Hour, nil, false, ""},
 			{"an older layer", lanConfig{}, time.Hour, nil, false, ""},
 		} {
-			l, c := newLANSleepTest(t, tt.cfg)
-			l.p.look(true)
-			l.want("at first", "", "")
+			fixture, c := newLANSleepTest(t, tt.cfg)
+			fixture.p.look(true)
+			fixture.want("at first", "", "")
 			c.goOn(time.Hour, tt.sleep)
 			c.err = tt.err
 			if tt.moveIface {
-				l.set(func() {
-					l.ifaces[0].Index++
-					l.ifaces[1].Index++
+				fixture.set(func() {
+					fixture.ifaces[0].Index++
+					fixture.ifaces[1].Index++
 				})
 			}
-			if refused := check(l); refused != (tt.why != "") {
+			if refused := check(fixture); refused != (tt.why != "") {
 				t.Errorf("%s, %s: refused: %v", name, tt.what, refused)
 			}
-			l.want(name+", "+tt.what, tt.why, tt.why)
-			if open := l.dial(lanBr, 41002, "192.168.64.9") != nil; open != (tt.why == "") {
+			fixture.want(name+", "+tt.what, tt.why, tt.why)
+			if open := fixture.dial(lanBr, 41002, "192.168.64.9") != nil; open != (tt.why == "") {
 				t.Errorf("%s, %s: the other address is open: %v", name, tt.what, open)
 			}
 			if tt.why != "" {
 				c.err = nil
-				l.p.look(true)
-				l.want("later without automatic return", tt.why, tt.why)
+				fixture.p.look(true)
+				fixture.want("later without automatic return", tt.why, tt.why)
 			}
-			l.p.closeAll(lanProblem{lanClosedUnknown, errors.New("next")})
+			fixture.p.closeAll(lanProblem{lanClosedUnknown, errors.New("next")})
 		}
 	}
 }
@@ -133,12 +133,12 @@ func TestLANSleepBeforeOpening(t *testing.T) {
 		{"clocks of something else", lanConfig{Clocks: before[:1]}, lanClosedUnknown},
 		{"no clocks in the list", lanConfig{Clocks: lanaddr.Clocks{}}, lanClosedUnknown},
 	} {
-		l, c := newLANSleepTest(t, tt.cfg)
+		fixture, c := newLANSleepTest(t, tt.cfg)
 		c.goOn(time.Second, 5*time.Second)
-		l.p.look(true)
-		l.want(tt.what, tt.why, tt.why)
-		if (len(l.lns) == 0) != (tt.why != "") {
-			t.Errorf("%s: %d ports were opened", tt.what, len(l.lns))
+		fixture.p.look(true)
+		fixture.want(tt.what, tt.why, tt.why)
+		if (len(fixture.lns) == 0) != (tt.why != "") {
+			t.Errorf("%s: %d ports were opened", tt.what, len(fixture.lns))
 		}
 	}
 }
@@ -146,21 +146,21 @@ func TestLANSleepBeforeOpening(t *testing.T) {
 // The wall clock can be a little off for as long as it runs. A short sleep
 // that only it shows is still noticed after that.
 func TestLANSleepLongRun(t *testing.T) {
-	l, c := newLANSleepTest(t, lanConfig{Clocks: lanaddr.Clocks{time.Hour, 2 * time.Hour, 3 * time.Hour}})
-	l.p.look(true)
+	fixture, c := newLANSleepTest(t, lanConfig{Clocks: lanaddr.Clocks{time.Hour, 2 * time.Hour, 3 * time.Hour}})
+	fixture.p.look(true)
 	for range 1000 {
 		c.goOn(time.Hour, 0)
 		c.now[2] += 500 * time.Millisecond
-		l.p.answer()
+		fixture.p.answer()
 	}
-	l.want("after a thousand hours", "", "")
+	fixture.want("after a thousand hours", "", "")
 	c.goOn(time.Minute, 0)
 	c.now[2] += 5 * time.Second
 	// Only a detected sleep triggers an interface check in answer().
 	// One address moved while the other can safely stay open.
-	l.set(func() { l.ifaces[0].Index++ })
-	l.p.answer()
-	l.want("asleep", lanClosedAddress, "")
+	fixture.set(func() { fixture.ifaces[0].Index++ })
+	fixture.p.answer()
+	fixture.want("asleep", lanClosedAddress, "")
 }
 
 // "open" only means that there was no sleep if that was checked.
@@ -173,9 +173,9 @@ func TestLANSleepChecked(t *testing.T) {
 		{lanConfig{Return: true}, true},
 		{lanConfig{}, false},
 	} {
-		l, _ := newLANSleepTest(t, tt.cfg)
-		l.p.look(true)
-		if s := l.p.answer(); s.SleepChecked != tt.want || !s.Addresses[0].Open {
+		fixture, _ := newLANSleepTest(t, tt.cfg)
+		fixture.p.look(true)
+		if s := fixture.p.answer(); s.SleepChecked != tt.want || !s.Addresses[0].Open {
 			t.Errorf("%+v: %+v", tt.cfg, s)
 		}
 	}

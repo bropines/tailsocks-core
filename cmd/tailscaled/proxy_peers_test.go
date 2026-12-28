@@ -254,7 +254,7 @@ func TestPeersHTTPForgotten(t *testing.T) {
 // and one that comes after is refused.
 func TestPeersSOCKS5AfterClosing(t *testing.T) {
 	local := func(p *peersTest) netip.AddrPort { return netip.MustParseAddrPort(p.localHTTP) }
-	t.Run("at once", func(t *testing.T) {
+	t.Run("at_once", func(t *testing.T) {
 		p := newPeersTestPoll(t, time.Hour) // as if within the second before it is read
 		c, br := p.dial(p.socks, testPeer)
 		if !socksGreet(c, br) {
@@ -279,7 +279,7 @@ func TestPeersSOCKS5AfterClosing(t *testing.T) {
 			t.Error("the connection is still there")
 		}
 	})
-	t.Run("a local app", func(t *testing.T) {
+	t.Run("a_local_app", func(t *testing.T) {
 		p := newPeersTest(t)
 		p.open.Store(false)
 		c, br := p.dial(p.socks, netip.Addr{})
@@ -467,7 +467,7 @@ func TestPeersUDP(t *testing.T) {
 		return c, br, relay
 	}
 
-	t.Run("a peer", func(t *testing.T) {
+	t.Run("a_peer", func(t *testing.T) {
 		p := newPeersTestPoll(t, time.Hour)
 		_, _, relay := associate(p, testPeer)
 		if got := relay.IP.String(); got != "100.64.0.1" {
@@ -484,7 +484,7 @@ func TestPeersUDP(t *testing.T) {
 			t.Error("closed: got to localhost")
 		}
 	})
-	t.Run("a peer's association ends", func(t *testing.T) {
+	t.Run("a_peer_s_association_ends", func(t *testing.T) {
 		p := newPeersTest(t)
 		c, br, _ := associate(p, testPeer)
 		p.open.Store(false)
@@ -492,7 +492,7 @@ func TestPeersUDP(t *testing.T) {
 			t.Error("still there")
 		}
 	})
-	t.Run("a local app", func(t *testing.T) {
+	t.Run("a_local_app", func(t *testing.T) {
 		p := newPeersTest(t)
 		p.open.Store(false)
 		_, _, relay := associate(p, netip.Addr{})
@@ -504,7 +504,7 @@ func TestPeersUDP(t *testing.T) {
 			t.Error("did not get to localhost")
 		}
 	})
-	t.Run("a peer with the check off", func(t *testing.T) {
+	t.Run("a_peer_with_the_check_off", func(t *testing.T) {
 		p := newPeersTest(t)
 		p.open.Store(false)
 		p.udpUnsafe.Store(true)

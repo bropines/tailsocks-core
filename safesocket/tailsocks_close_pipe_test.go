@@ -18,21 +18,21 @@ type lossyListener struct {
 }
 
 func newLossyListener(lost int) *lossyListener {
-	l := &lossyListener{signal: make(chan struct{}), done: make(chan struct{})}
+	ln := &lossyListener{signal: make(chan struct{}), done: make(chan struct{})}
 	go func() {
 		for range lost + 1 {
-			<-l.signal
+			<-ln.signal
 		}
-		close(l.done)
+		close(ln.done)
 	}()
-	return l
+	return ln
 }
 
-func (l *lossyListener) Close() error {
+func (ln *lossyListener) Close() error {
 	select {
-	case l.signal <- struct{}{}:
-		<-l.done
-	case <-l.done:
+	case ln.signal <- struct{}{}:
+		<-ln.done
+	case <-ln.done:
 	}
 	return nil
 }
@@ -51,26 +51,26 @@ func TestClosePipeListener(t *testing.T) {
 	}
 	// CONTROL: Close alone waits for as long as nobody else closes it.
 	synctest.Test(t, func(t *testing.T) {
-		l, closed := newLossyListener(1), make(chan struct{})
-		go func() { l.Close(); close(closed) }()
+		ln, closed := newLossyListener(1), make(chan struct{})
+		go func() { ln.Close(); close(closed) }()
 		select {
 		case <-closed:
 			t.Error("one Close is enough, so this test shows nothing")
 		case <-time.After(time.Hour):
 		}
-		l.Close()
+		ln.Close()
 		<-closed
 	})
 	// It never waits forever, and it says that it did not work.
 	synctest.Test(t, func(t *testing.T) {
-		l := newLossyListener(closePipeTries)
+		ln := newLossyListener(closePipeTries)
 		began := time.Now()
-		if err := ClosePipeListener(l); err == nil {
+		if err := ClosePipeListener(ln); err == nil {
 			t.Error("no error, but the listener is open")
 		}
 		if took := time.Since(began); took != closePipeTries*closePipeAgain {
 			t.Errorf("it took %v", took)
 		}
-		l.Close()
+		ln.Close()
 	})
 }

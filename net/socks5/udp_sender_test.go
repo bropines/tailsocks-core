@@ -87,11 +87,11 @@ func (p udpPeer) answer(wait time.Duration) string {
 
 func udpPeerTo(t *testing.T, relay, target *net.UDPAddr, local string) udpPeer {
 	t.Helper()
-	var l *net.UDPAddr
+	var localAddr *net.UDPAddr
 	if local != "" {
-		l = net.UDPAddrFromAddrPort(netip.MustParseAddrPort(local))
+		localAddr = net.UDPAddrFromAddrPort(netip.MustParseAddrPort(local))
 	}
-	c, err := net.DialUDP("udp", l, relay)
+	c, err := net.DialUDP("udp", localAddr, relay)
 	if err != nil {
 		t.Skipf("cannot send from %q: %v", local, err)
 	}
@@ -122,25 +122,25 @@ func slowEcho(t *testing.T) *net.UDPAddr {
 }
 
 type logLines struct {
-	mu sync.Mutex
-	l  []string
+	mu      sync.Mutex
+	entries []string
 }
 
-func (l *logLines) logf(format string, args ...any) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.l = append(l.l, fmt.Sprintf(format, args...))
+func (lines *logLines) logf(format string, args ...any) {
+	lines.mu.Lock()
+	defer lines.mu.Unlock()
+	lines.entries = append(lines.entries, fmt.Sprintf(format, args...))
 }
 
-func (l *logLines) dropped() (n int, all string) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	for _, s := range l.l {
+func (lines *logLines) dropped() (n int, all string) {
+	lines.mu.Lock()
+	defer lines.mu.Unlock()
+	for _, s := range lines.entries {
 		if strings.Contains(s, "dropped") {
 			n++
 		}
 	}
-	return n, strings.Join(l.l, "\n")
+	return n, strings.Join(lines.entries, "\n")
 }
 
 var unannounced = netip.MustParseAddrPort("0.0.0.0:0")
@@ -270,7 +270,7 @@ func TestUDPSenderIP(t *testing.T) {
 			}
 		})
 	}
-	t.Run("another address of this device", func(t *testing.T) {
+	t.Run("another_address_of_this_device", func(t *testing.T) {
 		target := slowEcho(t)
 		relay := udpAssociation(t, &Server{Username: "user", Password: "secret", Logf: t.Logf}, "127.0.0.1:0", "127.0.0.1:0", unannounced)
 		other := udpPeerTo(t, relay, target, "127.0.0.2:0") // only on Linux

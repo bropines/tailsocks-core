@@ -71,8 +71,8 @@ func TestForwardedDNSWithoutProxy(t *testing.T) {
 	}
 }
 
-// forwardedDNS asks in every way, and checks whether the proxy was used,
-// unless there is a guard. It returns how often it was.
+// forwardedDNS checks the proxy path for each TCP and DoH query, including
+// when the exit guard overrides the direct DNS preference.
 func forwardedDNS(t *testing.T, direct bool, guard *tsdial.ExitGuard) {
 	// The DoH question fails. Nothing else may be asked then.
 	envknob.Setenv("TS_DNS_RESCUE", "0")

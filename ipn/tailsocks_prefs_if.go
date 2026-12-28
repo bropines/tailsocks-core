@@ -41,8 +41,8 @@ var ErrPrefsChanged = errors.New("tailsocks-prefs-changed: the settings are not 
 // PrefsIf is the condition. Every field of Prefs whose mask is set must be
 // equal to the current one. Empty Profile and Node are not checked.
 type PrefsIf struct {
-	Profile ProfileID            `json:",omitempty"`
-	Node    tailcfg.StableNodeID `json:",omitempty"`
+	Profile ProfileID            `json:",omitzero"`
+	Node    tailcfg.StableNodeID `json:",omitzero"`
 	Prefs   MaskedPrefs
 }
 

@@ -105,7 +105,7 @@ type handedOff struct {
 
 // handOffLine is the first line, with only Ready, or a connection.
 type handOffLine struct {
-	Ready bool   `json:"ready,omitempty"`
+	Ready bool   `json:"ready,omitzero"`
 	ID    string `json:"id,omitempty"`
 	Src   string `json:"src,omitempty"`
 	Dst   string `json:"dst,omitempty"`
@@ -118,9 +118,9 @@ func (h *handOff) handler(src, dst netip.AddrPort) (take func(net.Conn), ours bo
 		return nil, false
 	}
 	h.mu.Lock()
-	l := h.listener
+	ln := h.listener
 	h.mu.Unlock()
-	if l == nil {
+	if ln == nil {
 		return nil, false
 	}
 	own := h.ownAddr(dst.Addr()) // not under mu, it takes the backend's lock
@@ -130,22 +130,22 @@ func (h *handOff) handler(src, dst netip.AddrPort) (take func(net.Conn), ours bo
 	if !src.IsValid() || src.Addr() == own {
 		return nil, true // refused
 	}
-	return func(c net.Conn) { h.offer(l, src, dst, c) }, true
+	return func(c net.Conn) { h.offer(ln, src, dst, c) }, true
 }
 
 // offer does not wait.
-func (h *handOff) offer(l *handOffListener, src, dst netip.AddrPort, c net.Conn) {
+func (h *handOff) offer(ln *handOffListener, src, dst netip.AddrPort, c net.Conn) {
 	var b [16]byte
 	rand.Read(b[:]) // never fails
 	id := hex.EncodeToString(b[:])
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.listener != l || len(l.waiting) >= handOffMost {
+	if h.listener != ln || len(ln.waiting) >= handOffMost {
 		c.Close()
 		return
 	}
 	select {
-	case l.lines <- handOffLine{ID: id, Src: src.String(), Dst: dst.String()}:
+	case ln.lines <- handOffLine{ID: id, Src: src.String(), Dst: dst.String()}:
 	default: // the layer does not read
 		c.Close()
 		return
@@ -154,30 +154,30 @@ func (h *handOff) offer(l *handOffListener, src, dst netip.AddrPort, c net.Conn)
 	w.timer = time.AfterFunc(handOffWait, func() {
 		h.mu.Lock()
 		defer h.mu.Unlock()
-		if l.waiting[id] == w {
-			delete(l.waiting, id)
+		if ln.waiting[id] == w {
+			delete(ln.waiting, id)
 			c.Close()
 		}
 	})
-	l.waiting[id] = w
+	ln.waiting[id] = w
 }
 
 // accept gives up a connection once. done must be called after its end.
 func (h *handOff) accept(id string) (c net.Conn, done func()) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	l := h.listener
-	if l == nil || l.waiting[id] == nil {
+	ln := h.listener
+	if ln == nil || ln.waiting[id] == nil {
 		return nil, nil
 	}
-	w := l.waiting[id]
-	delete(l.waiting, id)
+	w := ln.waiting[id]
+	delete(ln.waiting, id)
 	w.timer.Stop()
-	l.taken[w.conn] = true
+	ln.taken[w.conn] = true
 	return w.conn, func() {
 		h.mu.Lock()
 		defer h.mu.Unlock()
-		delete(l.taken, w.conn)
+		delete(ln.taken, w.conn)
 		w.conn.Close()
 	}
 }
@@ -197,18 +197,18 @@ func (h *handOff) listen() *handOffListener {
 	return h.listener
 }
 
-func (h *handOff) end(l *handOffListener) {
+func (h *handOff) end(ln *handOffListener) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.listener == l {
+	if h.listener == ln {
 		h.listener = nil
 	}
-	for id, w := range l.waiting {
+	for id, w := range ln.waiting {
 		w.timer.Stop()
 		w.conn.Close()
-		delete(l.waiting, id)
+		delete(ln.waiting, id)
 	}
-	for c := range l.taken {
+	for c := range ln.taken {
 		c.Close()
 	}
 }
@@ -240,12 +240,12 @@ func serveRemoteListen(lah *localapi.Handler, w http.ResponseWriter, r *http.Req
 		http.Error(w, "the answer cannot be sent line by line", http.StatusInternalServerError)
 		return
 	}
-	l := h.listen()
-	if l == nil {
+	ln := h.listen()
+	if ln == nil {
 		http.Error(w, "another program already takes these connections", http.StatusConflict)
 		return
 	}
-	defer h.end(l)
+	defer h.end(ln)
 	h.logf("remote management: the layer takes TCP port %d", remoteManagementPort)
 	defer h.logf("remote management: the layer has left")
 
@@ -259,7 +259,7 @@ func serveRemoteListen(lah *localapi.Handler, w http.ResponseWriter, r *http.Req
 		select {
 		case <-r.Context().Done():
 			return
-		case line = <-l.lines:
+		case line = <-ln.lines:
 		}
 	}
 }

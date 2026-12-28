@@ -24,11 +24,11 @@ var (
 	publicIP = netip.MustParseAddr("192.0.2.9")
 )
 
-func (l *lastAddress) Resolved(_ string, ips []netip.Addr) { l.resolved = slices.Clone(ips) }
+func (cache *lastAddress) Resolved(_ string, ips []netip.Addr) { cache.resolved = slices.Clone(ips) }
 
-func (l *lastAddress) Candidates(context.Context, string) []netip.Addr {
-	l.asked++
-	if !l.has {
+func (cache *lastAddress) Candidates(context.Context, string) []netip.Addr {
+	cache.asked++
+	if !cache.has {
 		return nil
 	}
 	return []netip.Addr{lastIP}
@@ -38,11 +38,11 @@ func (l *lastAddress) Candidates(context.Context, string) []netip.Addr {
 // out of the cache. (TailSocks desktop)
 func TestLastAddressComesLast(t *testing.T) {
 	errDNS, errFallback := errors.New("no DNS"), errors.New("no fallback")
-	l := &lastAddress{has: true}
+	cache := &lastAddress{has: true}
 	var dns, fallback []netip.Addr
 	r := &Resolver{
 		UseLastGood: true,
-		LastAddress: l,
+		LastAddress: cache,
 		LookupIPForTest: func(context.Context, string) ([]netip.Addr, error) {
 			if len(dns) == 0 {
 				return nil, errDNS
@@ -59,20 +59,20 @@ func TestLastAddressComesLast(t *testing.T) {
 	lookup := func(when string, want netip.Addr, asked int) {
 		t.Helper()
 		ip, _, all, err := r.LookupIP(t.Context(), "headscale.lan")
-		if err != nil || ip != want || len(all) != 1 || l.asked != asked {
-			t.Errorf("%s: %v, %v, %v, asked %d times; want %v, %d", when, ip, all, err, l.asked, want, asked)
+		if err != nil || ip != want || len(all) != 1 || cache.asked != asked {
+			t.Errorf("%s: %v, %v, %v, asked %d times; want %v, %d", when, ip, all, err, cache.asked, want, asked)
 		}
 	}
 	lookup("nothing else works", lastIP, 1)
 	dns = []netip.Addr{lookedUp}
 	lookup("DNS works again", lookedUp, 1)
-	if !slices.Equal(l.resolved, dns) {
-		t.Errorf("it was told of %v", l.resolved)
+	if !slices.Equal(cache.resolved, dns) {
+		t.Errorf("it was told of %v", cache.resolved)
 	}
-	dns, l.resolved = nil, nil
+	dns, cache.resolved = nil, nil
 	fallback = []netip.Addr{netip.MustParseAddr("192.168.1.8")}
 	lookup("the fallback works", fallback[0], 1)
-	if l.resolved != nil {
+	if cache.resolved != nil {
 		t.Error("an answer of the fallback is no ordinary lookup")
 	}
 
@@ -86,8 +86,8 @@ func TestLastAddressComesLast(t *testing.T) {
 	}
 	lookup("the last good address", publicIP, 1)
 
-	r.ipCache, l.has = nil, false
-	if _, _, _, err := r.LookupIP(t.Context(), "headscale.lan"); !errors.Is(err, errFallback) || l.asked != 2 {
-		t.Errorf("without one: %v, asked %d times", err, l.asked)
+	r.ipCache, cache.has = nil, false
+	if _, _, _, err := r.LookupIP(t.Context(), "headscale.lan"); !errors.Is(err, errFallback) || cache.asked != 2 {
+		t.Errorf("without one: %v, asked %d times", err, cache.asked)
 	}
 }

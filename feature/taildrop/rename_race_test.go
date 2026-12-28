@@ -74,7 +74,7 @@ func (p pausedRename) Rename(oldPath, newName string) (string, error) {
 func TestRenameWhileTheFileIsTaken(t *testing.T) {
 	t.Run("taken", func(t *testing.T) { testRename(t, true) })
 	// The control: with the same FIFO and pause, but nobody takes the file.
-	t.Run("left there", func(t *testing.T) { testRename(t, false) })
+	t.Run("left_there", func(t *testing.T) { testRename(t, false) })
 }
 
 func testRename(t *testing.T, take bool) {

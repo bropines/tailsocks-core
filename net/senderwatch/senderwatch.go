@@ -40,7 +40,9 @@ var Default = Limits{Idle: 15 * time.Second, Interval: 15 * time.Second, Probes:
 
 // Longest is how long a sender that is gone can go unnoticed. One that was
 // started again with the same address answers the first probe with a reset.
-func (l Limits) Longest() time.Duration { return l.Idle + time.Duration(l.Probes)*l.Interval }
+func (limits Limits) Longest() time.Duration {
+	return limits.Idle + time.Duration(limits.Probes)*limits.Interval
+}
 
 // Endpoint is the part of tcpip.Endpoint that is needed.
 type Endpoint interface {
@@ -100,25 +102,25 @@ func (c *Conn) WatchSender() (stop func()) {
 	})
 }
 
-func get(ep Endpoint) (l Limits, err error) {
+func get(ep Endpoint) (limits Limits, err error) {
 	var idle tcpip.KeepaliveIdleOption
 	var interval tcpip.KeepaliveIntervalOption
 	if e := ep.GetSockOpt(&idle); e != nil {
-		return l, fmt.Errorf("reading the idle time: %s", e)
+		return limits, fmt.Errorf("reading the idle time: %s", e)
 	}
 	if e := ep.GetSockOpt(&interval); e != nil {
-		return l, fmt.Errorf("reading the interval: %s", e)
+		return limits, fmt.Errorf("reading the interval: %s", e)
 	}
 	probes, e := ep.GetSockOptInt(tcpip.KeepaliveCountOption)
 	if e != nil {
-		return l, fmt.Errorf("reading the number of probes: %s", e)
+		return limits, fmt.Errorf("reading the number of probes: %s", e)
 	}
 	return Limits{Idle: time.Duration(idle), Interval: time.Duration(interval), Probes: probes}, nil
 }
 
-func set(ep Endpoint, l Limits) error {
-	idle, interval := tcpip.KeepaliveIdleOption(l.Idle), tcpip.KeepaliveIntervalOption(l.Interval)
-	if e := ep.SetSockOptInt(tcpip.KeepaliveCountOption, l.Probes); e != nil {
+func set(ep Endpoint, limits Limits) error {
+	idle, interval := tcpip.KeepaliveIdleOption(limits.Idle), tcpip.KeepaliveIntervalOption(limits.Interval)
+	if e := ep.SetSockOptInt(tcpip.KeepaliveCountOption, limits.Probes); e != nil {
 		return fmt.Errorf("setting the number of probes: %s", e)
 	}
 	if e := ep.SetSockOpt(&interval); e != nil {
