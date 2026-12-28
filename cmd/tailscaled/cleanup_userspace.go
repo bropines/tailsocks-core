@@ -1,3 +1,6 @@
+// Copyright (c) TailSocks contributors
+// SPDX-License-Identifier: BSD-3-Clause
+
 package main
 
 // TailSocks desktop: a proxy must not clean up after TUN on macOS.

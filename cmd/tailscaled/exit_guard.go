@@ -1,3 +1,6 @@
+// Copyright (c) TailSocks contributors
+// SPDX-License-Identifier: BSD-3-Clause
+
 package main
 
 // TailSocks: the exit node kill switch, see net/tsdial/exit_guard.go. The

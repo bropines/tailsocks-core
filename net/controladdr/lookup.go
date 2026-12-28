@@ -1,3 +1,6 @@
+// Copyright (c) TailSocks contributors
+// SPDX-License-Identifier: BSD-3-Clause
+
 package controladdr
 
 // The step after the last address: the TUN service can ask the DNS of the

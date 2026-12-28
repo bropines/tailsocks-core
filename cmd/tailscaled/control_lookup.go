@@ -1,3 +1,6 @@
+// Copyright (c) TailSocks contributors
+// SPDX-License-Identifier: BSD-3-Clause
+
 package main
 
 // TailSocks desktop: the last resort for finding the control server. The TUN

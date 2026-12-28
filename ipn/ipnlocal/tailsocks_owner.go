@@ -1,3 +1,6 @@
+// Copyright (c) TailSocks contributors
+// SPDX-License-Identifier: BSD-3-Clause
+
 package ipnlocal
 
 // TailSocks desktop: who may change this node through LocalAPI when tailscaled

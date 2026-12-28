@@ -1,3 +1,6 @@
+// Copyright (c) TailSocks contributors
+// SPDX-License-Identifier: BSD-3-Clause
+
 package netstack
 
 // TailSocks: GuardLoopback — what a tailnet flow may reach on localhost.

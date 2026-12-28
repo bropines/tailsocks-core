@@ -1,3 +1,6 @@
+// Copyright (c) TailSocks contributors
+// SPDX-License-Identifier: BSD-3-Clause
+
 package ipnlocal
 
 // TailSocks: what the exit node kill switch (net/tsdial/exit_guard.go) needs

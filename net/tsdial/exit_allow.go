@@ -1,3 +1,6 @@
+// Copyright (c) TailSocks contributors
+// SPDX-License-Identifier: BSD-3-Clause
+
 package tsdial
 
 // TailSocks: the networks that the person lets be dialed directly although the

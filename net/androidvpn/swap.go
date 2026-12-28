@@ -1,3 +1,6 @@
+// Copyright (c) TailSocks contributors
+// SPDX-License-Identifier: BSD-3-Clause
+
 // Package androidvpn lets TailSocks's daemon move to a new Android VPN
 // interface without a restart.
 //

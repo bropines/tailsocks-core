@@ -1,3 +1,6 @@
+// Copyright (c) TailSocks contributors
+// SPDX-License-Identifier: BSD-3-Clause
+
 package ipnlocal
 
 // TailSocks: test-only access for wgengine/netstack's tests of transparent

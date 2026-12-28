@@ -1,3 +1,6 @@
+// Copyright (c) TailSocks contributors
+// SPDX-License-Identifier: BSD-3-Clause
+
 package tsdial
 
 // TailSocks: the HTTP proxy keeps connections for reuse, and one made through

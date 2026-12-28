@@ -1,3 +1,6 @@
+// Copyright (c) TailSocks contributors
+// SPDX-License-Identifier: BSD-3-Clause
+
 package tsdial
 
 // TailSocks desktop: with the kill switch of the TUN service on macOS and

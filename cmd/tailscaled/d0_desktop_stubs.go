@@ -1,3 +1,6 @@
+// Copyright (c) TailSocks contributors
+// SPDX-License-Identifier: BSD-3-Clause
+
 //go:build !android && !linux
 
 // D0-desktop-stubs: Android-only symbols referenced by hub patches 08/19.
