@@ -2,9 +2,9 @@ name: TailSocks core
 
 on:
   push:
-    branches: [tailsocks]
+    branches: [tailsocks, main]
   pull_request:
-    branches: [tailsocks]
+    branches: [tailsocks, main]
   workflow_dispatch:
 
 permissions:
@@ -29,15 +29,30 @@ jobs:
       - name: Check Go module and local replacements
         run: |
           go mod tidy -diff
-          go test -run '^TestGoMod$' .
+          go test -run '^Test(GoMod|LicenseHeaders|PackageDocs|UsedConsistently)$' . ./util/httpm
 
       - name: Build Linux daemon and test networking
         run: |
           go build -o /dev/null ./cmd/tailscaled
           go test -ldflags=-checklinkname=0 -count=1 -timeout=10m \
-            ./net/androidvpn ./net/netmon ./net/proxyurl ./net/socks5 \
+            ./net/androidvpn ./net/netns ./net/netmon ./net/proxyurl ./net/socks5 \
             ./net/dns/resolver ./net/tsdial ./net/portmapper ./wgengine/netstack
-          go test -count=1 -run '^TestProxyDNSModes$' ./cmd/tailscaled
+          go test -count=1 -run '^Test(ProxyDNSModes|ProxyAuth.*|DesktopReach.*|GuardLoopback.*|SharePathChanges)$' ./cmd/tailscaled
+
+      - name: Check userspace peer access and isolation
+        run: |
+          go test -count=1 -timeout=5m -run '^Test(UserspaceWhoIsProxyMap|ClientSideJailing)$' ./tstest/integration
+
+      - name: Check inbound and subnet routes in an isolated TUN namespace
+        run: |
+          sudo env "PATH=$PATH" "GOCACHE=$(go env GOCACHE)" "GOMODCACHE=$(go env GOMODCACHE)" \
+            GOFLAGS=-buildvcs=false unshare --net --mount --pid --fork --mount-proc bash -ec '
+              ip link set lo up
+              go test -count=1 -timeout=5m -run "^Test(IncomingConnections|SubnetRoutes)$" ./tstest/integration
+            '
+
+      - name: Build Plan 9 CLI and daemon
+        run: GOOS=plan9 GOARCH=amd64 CGO_ENABLED=0 go build ./cmd/tailscale ./cmd/tailscaled
 
       # Match the three stripped images in tstest/natlab/vmtest/images.go.
       # Catch missing build constraints without booting VMs or requiring KVM.

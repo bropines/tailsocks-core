@@ -9,17 +9,7 @@ env:
   CMD_GO_USE_GIT_HASH: "true"
 
 on:
-  push:
-    branches:
-      - main
-      - "release-branch/*"
-    paths:
-      - .github/workflows/vet.yml
-      - "**.go"
-  pull_request:
-    paths:
-      - .github/workflows/vet.yml
-      - "**.go"
+  workflow_dispatch:
 
 jobs:
   vet:

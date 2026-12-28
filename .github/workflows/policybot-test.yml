@@ -6,21 +6,7 @@ env:
   CMD_GO_USE_GIT_HASH: "true"
 
 on:
-  push:
-    branches:
-      - main
-      - "release-branch/*"
-    paths:
-      - .github/workflows/policybot-test.yml
-      - .policy.yml
-      - .policy-tests.yml
-      - go.mod
-  pull_request:
-    paths:
-      - .github/workflows/policybot-test.yml
-      - .policy.yml
-      - .policy-tests.yml
-      - go.mod
+  workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref || github.run_id }}

@@ -1,4 +1,4 @@
-# Run a single natlab smoke test on every PR. The full natlab suite
+# Run a single natlab smoke test when NAT traversal changes. The full natlab suite
 # is opt-in and lives in .github/workflows/natlab-test.yml.
 # See https://github.com/tailscale/tailscale/issues/13038
 name: "natlab-basic"
@@ -8,15 +8,19 @@ concurrency:
   cancel-in-progress: true
 
 on:
+  workflow_dispatch:
   push:
-    branches:
-      - "main"
-      - "release-branch/*"
+    branches: [main]
+    paths: &natlab
+      - "tstest/natlab/**"
+      - "wgengine/magicsock/**"
+      - "net/netcheck/**"
+      - "net/portmapper/**"
+      - ".github/workflows/natlab-basic.yml"
   pull_request:
-    # all PRs on all branches
-  merge_group:
-    branches:
-      - "main"
+    branches: [main, tailsocks]
+    paths: *natlab
+
 jobs:
   EasyEasy:
     runs-on: ubuntu-latest

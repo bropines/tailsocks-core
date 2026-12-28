@@ -1,21 +1,5 @@
 name: golangci-lint
 on:
-  pull_request:
-    paths:
-      - ".github/workflows/golangci-lint.yml"
-      - "**.go"
-      - "go.mod"
-      - "go.sum"
-  # Runs on main populate the Go build cache that pull requests restore.
-  push:
-    branches:
-      - main
-    paths:
-      - ".github/workflows/golangci-lint.yml"
-      - "**.go"
-      - "go.mod"
-      - "go.sum"
-
   workflow_dispatch:
 
 permissions:

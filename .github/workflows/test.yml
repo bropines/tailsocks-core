@@ -1,6 +1,5 @@
-# This is our main "CI tests" workflow. It runs everything that should run on
-# both PRs and merged commits, and for the latter reports failures to slack.
-name: CI
+# The full upstream matrix is available on demand. See tailsocks.yml for fork checks.
+name: Upstream CI
 
 env:
   # GOMODCACHE is the same definition on all OSes. Within the workspace, we use
@@ -10,16 +9,7 @@ env:
   CMD_GO_USE_GIT_HASH: "true"
 
 on:
-  push:
-    branches:
-      - "main"
-      - "release-branch/*"
-  pull_request:
-    # The fork uses tailsocks.yml, without upstream-only runners and services.
-    branches-ignore: [tailsocks]
-  merge_group:
-    branches:
-      - "main"
+  workflow_dispatch:
 
 concurrency:
   # For PRs, later CI runs preempt previous ones. e.g. a force push on a PR
