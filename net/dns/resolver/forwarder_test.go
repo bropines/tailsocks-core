@@ -350,6 +350,9 @@ type testDNSServerOptions struct {
 	// nothing listens, so the connect fails fast instead.
 	HangTCP bool
 
+	// Called when this server accepts a TCP connection, even if HangTCP is set.
+	OnTCPAccept func()
+
 	// HangUDP reads UDP queries and never answers them.
 	HangUDP bool
 
@@ -461,6 +464,9 @@ func runDNSServer(tb testing.TB, opts *testDNSServerOptions, response []byte, on
 				conn, err := tcpLn.Accept()
 				if err != nil {
 					return
+				}
+				if opts != nil && opts.OnTCPAccept != nil {
+					opts.OnTCPAccept()
 				}
 				if hangTCP {
 					hungMu.Lock()
@@ -1435,31 +1441,31 @@ func TestForwarderRcodeWithHungTCP(t *testing.T) {
 	request := makeTestRequest(t, domain, dns.TypeA, 0)
 	response := makeTestResponse(t, domain, dns.RCodeRefused)
 
-	port := runDNSServer(t, &testDNSServerOptions{HangTCP: true}, response, func(isTCP bool, gotRequest []byte) {})
-
 	// Longer than the query helper's context, so a regression that waits on
 	// the hung TCP arm fails as a context error.
 	tstest.Replace(t, &tcpQueryTimeout, 10*time.Second)
 
 	for _, family := range []string{"udp", "tcp"} {
 		t.Run(family, func(t *testing.T) {
-			// sendTCP bumps this before it dials.
-			beforeTCP := metricDNSFwdTCP.Value()
-			beforeCtx := metricDNSFwdErrorContext.Value()
+			// A previous query's losing TCP dial may still increment the
+			// process-wide counter. Observe only this subtest's listener.
+			var accepted atomic.Bool
+			t.Cleanup(func() {
+				// runDNSServer has stopped its accept loop by now.
+				if family == "udp" && accepted.Load() {
+					t.Error("an rcode answer must not be retried over TCP")
+				}
+			})
+			port := runDNSServer(t, &testDNSServerOptions{
+				HangTCP:     true,
+				OnTCPAccept: func() { accepted.Store(true) },
+			}, response, func(bool, []byte) {})
 			resp, err := runTestQueryWithFamily(t, request, family, beVerbose, port)
 			if err != nil {
 				t.Fatalf("runTestQueryWithFamily: %v", err)
 			}
 			if !bytes.Equal(resp, response) {
 				t.Errorf("invalid response\ngot: %+v\nwant: %+v", resp, response)
-			}
-			if got := metricDNSFwdErrorContext.Value() - beforeCtx; got != 0 {
-				t.Errorf("dns_query_fwd_error_context advanced by %d; the REFUSED waited on the TCP arm", got)
-			}
-			// A tcp query races both transports from the start, so only the
-			// udp query must never send over TCP.
-			if got := metricDNSFwdTCP.Value() - beforeTCP; family == "udp" && got != 0 {
-				t.Errorf("dns_query_fwd_tcp advanced by %d; an rcode answer must not be retried over TCP", got)
 			}
 		})
 	}

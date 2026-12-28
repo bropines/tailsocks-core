@@ -36,7 +36,11 @@ type countingDialer struct {
 }
 
 func (d countingDialer) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
-	d.n.Add(1)
+	// A TCP query races UDP. Only the TCP (including DoH) dial is
+	// guaranteed to have started before the TCP-only server answers.
+	if strings.HasPrefix(network, "tcp") {
+		d.n.Add(1)
+	}
 	return d.Dialer.DialContext(ctx, network, addr)
 }
 
@@ -55,7 +59,6 @@ func TestForwardedDNSWithoutProxy(t *testing.T) {
 		})
 	}
 	// Not yet known whether there is an exit node: the kill switch protects.
-	want := 0
 	for _, value := range []string{"", "1"} {
 		envknob.Setenv(knob, value)
 		t.Run("protected, set to "+strconv.Quote(value), func(t *testing.T) {
@@ -63,19 +66,14 @@ func TestForwardedDNSWithoutProxy(t *testing.T) {
 			if !g.Enforcing() {
 				t.Fatal("this checks nothing: the kill switch does not protect")
 			}
-			n := forwardedDNS(t, false, g)
-			if value == "" {
-				want = n
-			} else if n != want {
-				t.Errorf("%d connections went through the proxy, %d without the setting", n, want)
-			}
+			forwardedDNS(t, false, g)
 		})
 	}
 }
 
 // forwardedDNS asks in every way, and checks whether the proxy was used,
 // unless there is a guard. It returns how often it was.
-func forwardedDNS(t *testing.T, direct bool, guard *tsdial.ExitGuard) (total int) {
+func forwardedDNS(t *testing.T, direct bool, guard *tsdial.ExitGuard) {
 	// The DoH question fails. Nothing else may be asked then.
 	envknob.Setenv("TS_DNS_RESCUE", "0")
 	t.Cleanup(func() { envknob.Setenv("TS_DNS_RESCUE", "") })
@@ -155,8 +153,7 @@ func forwardedDNS(t *testing.T, direct bool, guard *tsdial.ExitGuard) (total int
 					t.Fatalf("this checks nothing, nobody asked the server: %v", err)
 				}
 				n := proxied.Load()
-				total += int(n)
-				if guard == nil && direct != (n == 0) {
+				if direct != (n == 0) {
 					t.Errorf("direct: %v, but %d connections went through the proxy", direct, n)
 				}
 
@@ -172,7 +169,6 @@ func forwardedDNS(t *testing.T, direct bool, guard *tsdial.ExitGuard) (total int
 			})
 		}
 	}
-	return total
 }
 
 // answerTCP answers one question over TCP with an empty answer.
