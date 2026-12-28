@@ -65,6 +65,8 @@ ENV GOPATH=/go
 ENV PATH=/usr/local/go/bin:$GOPATH/bin:$PATH
 
 COPY go.mod go.sum ./
+# go.mod replaces github.com/tailscale/wf with this local module.
+COPY third_party/wf/go.mod ./third_party/wf/
 RUN go mod download
 
 # Pre-build some stuff before the following COPY line invalidates the Docker cache.

@@ -1,6 +1,7 @@
 //go:build !android && !linux
 
 // D0-desktop-stubs: Android-only symbols referenced by hub patches 08/19.
+
 package main
 
 import (
