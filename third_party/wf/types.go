@@ -167,6 +167,7 @@ type fwpmAction0 struct {
 // fwpmFilter0 is the Go representation of FWPM_FILTER0,
 // which stores the state associated with a filter.
 // See https://docs.microsoft.com/en-us/windows/win32/api/fwpmtypes/ns-fwpmtypes-fwpm_filter0
+//
 //go:notinheap
 type fwpmFilter0 struct {
 	FilterKey           RuleID

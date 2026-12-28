@@ -26,6 +26,7 @@ import (
 	"tailscale.com/net/netmon"
 	"tailscale.com/net/tsdial"
 	"tailscale.com/types/key"
+	"tailscale.com/util/httpm"
 )
 
 func basicAuth(userPass string) string {
@@ -87,7 +88,7 @@ func (c *rawConn) do(method, target string, header ...string) (res *http.Respons
 	if err != nil {
 		c.t.Fatal(err)
 	}
-	if method != http.MethodConnect || res.StatusCode != 200 {
+	if method != httpm.CONNECT || res.StatusCode != 200 {
 		b, err := io.ReadAll(res.Body)
 		if err != nil {
 			c.t.Fatal(err)
@@ -158,15 +159,15 @@ func TestProxyAuth(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			p := newAuthProxy(t, tt.user, tt.pass)
 			seen := requests.Load()
-			for _, method := range []string{http.MethodGet, http.MethodConnect, http.MethodPost} {
+			for _, method := range []string{httpm.GET, httpm.CONNECT, httpm.POST} {
 				dst := site.URL + "/"
-				if method == http.MethodConnect {
+				if method == httpm.CONNECT {
 					dst = site.Listener.Addr().String()
 				}
 				before := p.dials.Load()
 				res, body := dialRaw(t, p.addr).do(method, dst, append([]string{"Content-Length: 0"}, tt.header...)...)
 				if tt.ok {
-					if res.StatusCode != 200 || (method != http.MethodConnect && body != "ok") {
+					if res.StatusCode != 200 || (method != httpm.CONNECT && body != "ok") {
 						t.Errorf("%s: got %v %q, want 200 and no header for the proxy at the site", method, res.Status, body)
 					}
 					continue
@@ -199,8 +200,8 @@ func TestProxyAuthBeforeDial(t *testing.T) {
 		inner.ServeHTTP(w, r)
 	}))
 	for _, r := range []struct{ method, target, host string }{
-		{http.MethodGet, "http://secret.example/", "secret.example:80"},
-		{http.MethodConnect, "secret.example:443", "secret.example:443"},
+		{httpm.GET, "http://secret.example/", "secret.example:80"},
+		{httpm.CONNECT, "secret.example:443", "secret.example:443"},
 	} {
 		req, err := http.ReadRequest(bufio.NewReader(strings.NewReader(r.method + " " + r.target + " HTTP/1.1\r\nHost: x\r\n\r\n")))
 		if err != nil {
@@ -229,17 +230,17 @@ func TestProxyAuthEachRequest(t *testing.T) {
 		header []string
 		want   int
 	}{
-		{http.MethodGet, nil, 407},
-		{http.MethodGet, []string{good}, 200},
-		{http.MethodGet, nil, 407}, // the connection itself is not logged in
-		{http.MethodGet, []string{good}, 200},
-		{http.MethodPost, []string{bad, "Content-Length: 0"}, 407},
-		{http.MethodGet, []string{good}, 200},
-		{http.MethodGet, []string{bad}, 407},
-		{http.MethodConnect, []string{good}, 200},
+		{httpm.GET, nil, 407},
+		{httpm.GET, []string{good}, 200},
+		{httpm.GET, nil, 407}, // the connection itself is not logged in
+		{httpm.GET, []string{good}, 200},
+		{httpm.POST, []string{bad, "Content-Length: 0"}, 407},
+		{httpm.GET, []string{good}, 200},
+		{httpm.GET, []string{bad}, 407},
+		{httpm.CONNECT, []string{good}, 200},
 	} {
 		dst := site.URL
-		if tt.method == http.MethodConnect {
+		if tt.method == httpm.CONNECT {
 			dst = site.Listener.Addr().String()
 			// Go's server ends a connection after any request for a tunnel.
 			// It must say so, then a client asks again on a new one.
@@ -254,7 +255,7 @@ func TestProxyAuthEachRequest(t *testing.T) {
 		}
 	}
 	// The tunnel ends at the site.
-	if res, body := c.do(http.MethodGet, "/"); res.StatusCode != 200 || body != "ok" {
+	if res, body := c.do(httpm.GET, "/"); res.StatusCode != 200 || body != "ok" {
 		t.Errorf("through the tunnel: got %v %q", res.Status, body)
 	}
 	if n := p.dials.Load(); n != 2 {
@@ -273,7 +274,7 @@ func TestProxyAuthKeepsExitPath(t *testing.T) {
 	c := dialRaw(t, p.addr)
 	get := func(wantStatus int, wantDials int32, header ...string) {
 		t.Helper()
-		res, _ := c.do(http.MethodGet, site.URL, header...)
+		res, _ := c.do(httpm.GET, site.URL, header...)
 		if n := p.dials.Load(); res.StatusCode != wantStatus || n != wantDials {
 			t.Fatalf("got %v after %d dials, want %d after %d", res.Status, n, wantStatus, wantDials)
 		}
@@ -319,7 +320,7 @@ func TestProxyAuthAfterPeers(t *testing.T) {
 		{"Proxy-Authorization: " + basicAuth("user:pass")},
 	}
 	local := dialRaw(t, p.addr)
-	if res, _ := local.do(http.MethodGet, site.URL, headers[2]...); res.StatusCode != 200 {
+	if res, _ := local.do(httpm.GET, site.URL, headers[2]...); res.StatusCode != 200 {
 		t.Fatalf("a local app: %v", res.Status)
 	}
 
@@ -328,11 +329,11 @@ func TestProxyAuthAfterPeers(t *testing.T) {
 	for i, want := range []int{407, 407, http.StatusBadGateway} {
 		c := peer()
 		// The site is on localhost, and the local app's connection is still there.
-		if res, _ := c.do(http.MethodGet, site.URL, headers[i]...); res.StatusCode != want {
+		if res, _ := c.do(httpm.GET, site.URL, headers[i]...); res.StatusCode != want {
 			t.Errorf("open, %q: %v, want %d", headers[i], res.Status, want)
 		}
 		kept = append(kept, c)
-		if res, _ := peer().do(http.MethodConnect, site.Listener.Addr().String(), headers[i]...); res.StatusCode == 200 || (res.StatusCode == 407) != (want == 407) {
+		if res, _ := peer().do(httpm.CONNECT, site.Listener.Addr().String(), headers[i]...); res.StatusCode == 200 || (res.StatusCode == 407) != (want == 407) {
 			t.Errorf("open, a tunnel, %q: %v", headers[i], res.Status)
 		}
 	}
@@ -345,9 +346,9 @@ func TestProxyAuthAfterPeers(t *testing.T) {
 			what, method, target string
 			c                    *rawConn
 		}{
-			{"kept", http.MethodGet, site.URL, kept[i]},
-			{"new", http.MethodGet, site.URL, peer()},
-			{"a tunnel", http.MethodConnect, site.Listener.Addr().String(), peer()},
+			{"kept", httpm.GET, site.URL, kept[i]},
+			{"new", httpm.GET, site.URL, peer()},
+			{"a tunnel", httpm.CONNECT, site.Listener.Addr().String(), peer()},
 		} {
 			res, body := tt.c.do(tt.method, tt.target, header...)
 			if res.StatusCode != http.StatusForbidden || !res.Close || res.Header["Proxy-Authenticate"] != nil {
@@ -366,7 +367,7 @@ func TestProxyAuthAfterPeers(t *testing.T) {
 	}
 
 	for i, want := range []int{407, 407, 200} {
-		if res, _ := local.do(http.MethodGet, site.URL, headers[i]...); res.StatusCode != want {
+		if res, _ := local.do(httpm.GET, site.URL, headers[i]...); res.StatusCode != want {
 			t.Errorf("a local app, %q: %v, want %d", headers[i], res.Status, want)
 		}
 	}
@@ -384,11 +385,11 @@ func TestProxyNoAuth(t *testing.T) {
 		{"Proxy-Authorization: " + basicAuth("a:b")},
 		{"Proxy-Authorization: x", "Proxy-Authorization: y"},
 	} {
-		res, body := dialRaw(t, p.addr).do(http.MethodGet, site.URL, header...)
+		res, body := dialRaw(t, p.addr).do(httpm.GET, site.URL, header...)
 		if res.StatusCode != 200 || body != "ok" || res.Header.Get("Proxy-Authenticate") != "" {
 			t.Errorf("%q: got %v %q", header, res.Status, body)
 		}
-		res, _ = dialRaw(t, p.addr).do(http.MethodConnect, site.Listener.Addr().String(), header...)
+		res, _ = dialRaw(t, p.addr).do(httpm.CONNECT, site.Listener.Addr().String(), header...)
 		if res.StatusCode != 200 {
 			t.Errorf("tunnel with %q: got %v", header, res.Status)
 		}

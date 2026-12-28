@@ -36,14 +36,3 @@ func attachAndroidVPNEgress(logf logger.Logf, ns *netstack.Impl) {
 	androidVPNNetstack.Store(ns)
 	ns.SetLocalEgress(envknob.Bool("TS_ANDROID_VPN_EGRESS"))
 }
-
-// setAndroidVPNEgress switches transparent mode for the device about to be
-// swapped in. False when no netstack is attached.
-func setAndroidVPNEgress(on bool) bool {
-	ns := androidVPNNetstack.Load()
-	if ns == nil {
-		return false
-	}
-	ns.SetLocalEgress(on)
-	return true
-}

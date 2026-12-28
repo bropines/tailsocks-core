@@ -43,6 +43,7 @@ import (
 	"tailscale.com/ipn/localapi"
 	"tailscale.com/net/netutil"
 	"tailscale.com/types/logger"
+	"tailscale.com/util/httpm"
 	"tailscale.com/wgengine/netstack"
 )
 
@@ -218,7 +219,7 @@ func handOffFor(lah *localapi.Handler, w http.ResponseWriter, r *http.Request) *
 		http.Error(w, "remote management access denied", http.StatusForbidden)
 		return nil
 	}
-	if r.Method != http.MethodPost {
+	if r.Method != httpm.POST {
 		http.Error(w, "POST required", http.StatusMethodNotAllowed)
 		return nil
 	}

@@ -1,9 +1,10 @@
 package main
 
 import (
+	"testing"
+
 	"tailscale.com/net/tsdial"
 	"tailscale.com/tsd"
-	"testing"
 )
 
 func TestProxyDNSModes(t *testing.T) {

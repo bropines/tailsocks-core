@@ -1,6 +1,7 @@
 //go:build !android
 
 // On Android fix_android_netmon.go does this. Here the system stays honest.
+
 package main
 
 import "tailscale.com/hostinfo"
