@@ -739,6 +739,11 @@ func (n *TestNode) releaseTUNSlot() {
 // The node is not started automatically.
 func NewTestNode(t *testing.T, env *TestEnv, opts ...TestNodeOpt) *TestNode {
 	dir := t.TempDir()
+	// The desktop controller normally supplies this per-account policy.
+	// These isolated nodes have no local proxy ports to reserve.
+	if err := os.WriteFile(filepath.Join(dir, "reach.policy"), []byte("mode default\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	n := &TestNode{
 		env:     env,
 		dir:     dir,
@@ -1022,6 +1027,7 @@ func (n *TestNode) daemonEnv(ipnGOOS string) []string {
 		"HTTPS_PROXY=" + n.env.TrafficTrapServer.URL,
 		"TS_DEBUG_FAKE_GOOS=" + ipnGOOS,
 		"TS_LOGS_DIR=" + n.dir,
+		"TS_TAILNET_REACH_FILE=" + filepath.Join(n.dir, "reach.policy"),
 		"TS_NETCHECK_GENERATE_204_URL=" + n.env.ControlServer.URL + "/generate_204",
 		"TS_ASSUME_NETWORK_UP_FOR_TEST=1", // don't pause control client in airplane mode (no wifi, etc)
 		"TS_PANIC_IF_HIT_MAIN_CONTROL=1",
