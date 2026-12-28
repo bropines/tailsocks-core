@@ -1,3 +1,6 @@
+// Copyright (c) TailSocks contributors
+// SPDX-License-Identifier: BSD-3-Clause
+
 // Package exitallow reads the list of networks that TailSocks's exit node kill
 // switch (net/tsdial/exit_guard.go) lets be dialed directly.
 package exitallow

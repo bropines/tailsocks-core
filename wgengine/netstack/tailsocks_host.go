@@ -1,3 +1,6 @@
+// Copyright (c) TailSocks contributors
+// SPDX-License-Identifier: BSD-3-Clause
+
 package netstack
 
 // TailSocks Desktop: the addresses of this computer itself, which are not the

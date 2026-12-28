@@ -1,3 +1,6 @@
+// Copyright (c) TailSocks contributors
+// SPDX-License-Identifier: BSD-3-Clause
+
 // Package controladdr remembers the last address of an account's own control
 // server. (TailSocks desktop)
 //

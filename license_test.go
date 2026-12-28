@@ -46,6 +46,10 @@ func TestLicenseHeaders(t *testing.T) {
 // SPDX-License-Identifier: BSD-3-Clause
 `, "\n")))
 
+	forkHeader := []byte(`// Copyright (c) TailSocks contributors
+// SPDX-License-Identifier: BSD-3-Clause
+`)
+
 	exceptions := set.Of(
 		// Subprocess test harness code
 		"util/winutil/testdata/testrestartableprocesses/main.go",
@@ -75,6 +79,10 @@ func TestLicenseHeaders(t *testing.T) {
 		if tracked != nil && !fi.IsDir() && !tracked.Contains(filepath.ToSlash(path)) {
 			// Ignore files not known to git (scratch files, etc).
 			return nil
+		}
+		// This separately licensed module retains its own upstream notices.
+		if fi.IsDir() && filepath.ToSlash(path) == "third_party/wf" {
+			return filepath.SkipDir
 		}
 		if exceptions.Contains(filepath.ToSlash(path)) {
 			return nil
@@ -124,7 +132,7 @@ func TestLicenseHeaders(t *testing.T) {
 			buf = buf[:i]
 		}
 
-		if bytes.Contains(buf, want) {
+		if bytes.Contains(buf, want) || bytes.Contains(buf, forkHeader) {
 			return nil
 		}
 

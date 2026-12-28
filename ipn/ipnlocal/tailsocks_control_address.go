@@ -1,3 +1,6 @@
+// Copyright (c) TailSocks contributors
+// SPDX-License-Identifier: BSD-3-Clause
+
 package ipnlocal
 
 // TailSocks desktop: the last address of the account's own control server; see

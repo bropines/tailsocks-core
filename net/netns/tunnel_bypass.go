@@ -1,3 +1,6 @@
+// Copyright (c) TailSocks contributors
+// SPDX-License-Identifier: BSD-3-Clause
+
 package netns
 
 // TailSocks desktop: a tailscaled in userspace-networking mode whose own

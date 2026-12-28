@@ -1,3 +1,6 @@
+// Copyright (c) TailSocks contributors
+// SPDX-License-Identifier: BSD-3-Clause
+
 // D3: exit node routes for tailscaled with a utun on macOS (no Network Extension).
 //
 // Three facts about macOS shape this file (measured in the S3 spike, macOS 27.2):
