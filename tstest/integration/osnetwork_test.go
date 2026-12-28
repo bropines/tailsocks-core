@@ -14,7 +14,9 @@ import (
 	"time"
 
 	"github.com/miekg/dns"
+	"tailscale.com/ipn"
 	"tailscale.com/tailcfg"
+	"tailscale.com/tsnet"
 	"tailscale.com/tstest"
 	"tailscale.com/tstest/integration/testcontrol"
 	"tailscale.com/types/dnstype"
@@ -294,21 +296,38 @@ func TestSubnetRoutes(t *testing.T) {
 	env := NewTestEnv(t)
 	n := startTUNNode(t, env, "--accept-routes")
 
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	// Listen explicitly on the routed address. The loopback guard correctly
+	// refuses to hand a foreign Tailscale address to an arbitrary host port.
+	peer := &tsnet.Server{Dir: t.TempDir(), Hostname: "router", ControlURL: env.ControlURL(), Ephemeral: true}
+	t.Cleanup(func() { peer.Close() })
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	st, err := peer.Up(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lc, err := peer.LocalClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	routes := []netip.Prefix{netip.MustParsePrefix(subnetRoute)}
+	if _, err := lc.EditPrefs(ctx, &ipn.MaskedPrefs{
+		Prefs:              ipn.Prefs{AdvertiseRoutes: routes},
+		AdvertiseRoutesSet: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	env.Control.SetSubnetRoutes(st.Self.PublicKey, routes)
+	target := netip.AddrPortFrom(netip.MustParseAddr(subnetDst), 40949)
+	ln, err := peer.Listen("tcp", target.String())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer ln.Close()
 	const token = "routed-through-the-subnet-router"
 	serveToken(ln, token)
-	port := uint16(ln.Addr().(*net.TCPAddr).Port)
-
-	route := netip.MustParsePrefix(subnetRoute)
-	peer := startPeer(t, env, "--advertise-routes="+subnetRoute)
-	env.Control.SetSubnetRoutes(peer.MustStatus().Self.PublicKey, []netip.Prefix{route})
 
 	// Arriving means the host accepted the route and sent the packet over the tunnel.
-	target := netip.AddrPortFrom(netip.MustParseAddr(subnetDst), port)
 	if err := tstest.WaitFor(60*time.Second, func() error {
 		got, err := dialAndRead(t, target)
 		if err != nil {
@@ -319,7 +338,7 @@ func TestSubnetRoutes(t *testing.T) {
 		}
 		return nil
 	}); err != nil {
-		t.Fatalf("subnet route %v port %d: %v", route, port, err)
+		t.Fatalf("subnet route %v port %d: %v", routes[0], target.Port(), err)
 	}
 
 	if err := n.Tailscale("set", "--accept-routes=false").Run(); err != nil {
