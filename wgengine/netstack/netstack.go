@@ -174,6 +174,8 @@ func init() {
 // and implements wgengine.FakeImpl to act as a userspace network
 // stack when Tailscale is running in fake mode.
 type Impl struct {
+	// SharePath is optional and immutable after startup. See share_mss.go.
+	SharePath func() uint32
 	// GetTCPHandlerForFlow conditionally handles an incoming TCP flow for the
 	// provided (src/port, dst/port) 4-tuple.
 	//
@@ -1232,6 +1234,9 @@ func (ns *Impl) injectToWireGuard() {
 			ns.logf("[v2] injectToWireGuard: % x",
 				stack.PayloadSince(pkt.NetworkHeader()).AsSlice())
 		}
+		if ns.SharePath != nil && pkt.TransportProtocolNumber == header.TCPProtocolNumber {
+			ns.limitShareSYN(pkt)
+		}
 		if err := ns.tundev.InjectOutboundPacketBufferContext(ns.ctx, pkt); err != nil {
 			if ns.ctx.Err() != nil || errors.Is(err, tstun.ErrClosed) {
 				return
@@ -1665,6 +1670,9 @@ func (ns *Impl) injectInbound(p *packet.Parsed, t *tstun.Wrapper, gro *gro.GRO) 
 
 	if debugPackets {
 		ns.logf("[v2] packet in (from %v): % x", p.Src, p.Buffer())
+	}
+	if ns.SharePath != nil && p.IPProto == ipproto.TCP && p.TCPFlags&packet.TCPSyn != 0 {
+		p = ns.shareInboundSYN(p)
 	}
 	gro = ns.linkEP.gro(p, gro)
 

@@ -10,6 +10,8 @@ import (
 	"expvar"
 	"net"
 	"net/netip"
+	"os"
+	"runtime"
 
 	"tailscale.com/tsd"
 	"tailscale.com/types/logger"
@@ -40,6 +42,11 @@ func newNetstack(logf logger.Logf, sys *tsd.System, onlyNetstack bool) (tsd.Nets
 
 	sys.Set(ns)
 	ns.ProcessLocalIPs = onlyNetstack
+	if runtime.GOOS == "android" && onlyNetstack && !androidVPNMode && os.Getenv("TS_DEBUG_MTU") == "" && os.Getenv("TS_DEBUG_ENABLE_PMTUD") == "" {
+		if route := os.Getenv("TS_NETROUTE_FILE"); route != "" {
+			ns.SharePath = sharePathReader(route + "-share")
+		}
+	}
 	ns.ProcessSubnets = onlyNetstack || handleSubnetsInNetstack()
 	if androidVPNMode {
 		// TailSocks android-vpn: a real TUN carries the apps' connections, so
