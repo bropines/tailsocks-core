@@ -112,9 +112,7 @@ const (
 
 // tcpQueryTimeout is the timeout for a DNS query performed over TCP.
 // It matches the default 5sec timeout of the 'dig' utility.
-//
-// It's a var only so tests can shorten it.
-var tcpQueryTimeout = 5 * time.Second
+const tcpQueryTimeout = 5 * time.Second
 
 // rcodeHoldGrace is how long forwardWithDestChan holds an upstream REFUSED or
 // SERVFAIL after every resolver has started, in case a healthier one answers.
@@ -312,12 +310,13 @@ type resolverAndDelay struct {
 
 // forwarder forwards DNS packets to a number of upstream nameservers.
 type forwarder struct {
-	logf       logger.Logf
-	netMon     *netmon.Monitor     // always non-nil
-	linkSel    ForwardLinkSelector // TODO(bradfitz): remove this when tsdial.Dialer absorbs it
-	dialer     *tsdial.Dialer
-	health     *health.Tracker // always non-nil
-	verboseFwd bool            // if true, log all DNS forwarding
+	testTCPTimeout time.Duration // optional, set before the first query
+	logf           logger.Logf
+	netMon         *netmon.Monitor     // always non-nil
+	linkSel        ForwardLinkSelector // TODO(bradfitz): remove this when tsdial.Dialer absorbs it
+	dialer         *tsdial.Dialer
+	health         *health.Tracker // always non-nil
+	verboseFwd     bool            // if true, log all DNS forwarding
 
 	controlKnobs *controlknobs.Knobs // or nil
 
@@ -1269,7 +1268,11 @@ func (f *forwarder) sendTCP(ctx context.Context, fq *forwardQuery, rr resolverAn
 		tcpFam = "tcp6"
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, tcpQueryTimeout)
+	timeout := tcpQueryTimeout
+	if f.testTCPTimeout > 0 {
+		timeout = f.testTCPTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
 	dial := f.getDialerType()
