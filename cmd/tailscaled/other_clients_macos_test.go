@@ -1,7 +1,7 @@
 // Copyright (c) TailSocks contributors
 // SPDX-License-Identifier: BSD-3-Clause
 
-//go:build !windows
+//go:build linux || darwin
 
 package main
 

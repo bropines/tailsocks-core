@@ -854,7 +854,15 @@ func (n *TestNode) AwaitResponding() {
 	t.Helper()
 	n.AwaitListening()
 
-	st := n.MustStatus()
+	// The socket can accept connections before the backend is attached.
+	var st *ipnstate.Status
+	if err := tstest.WaitFor(20*time.Second, func() error {
+		var err error
+		st, err = n.Status()
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
 	t.Logf("Status: %s", st.BackendState)
 
 	if err := tstest.WaitFor(20*time.Second, func() error {
