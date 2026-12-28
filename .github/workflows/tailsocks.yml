@@ -56,11 +56,14 @@ jobs:
           # Keep the host D-Bus and resolved sockets out of the network namespace.
           sudo env "PATH=$PATH" "GOCACHE=$(go env GOCACHE)" "GOMODCACHE=$(go env GOMODCACHE)" \
             GOFLAGS=-buildvcs=false unshare --net --mount --pid --fork --mount-proc bash -ec '
+              # sysfs must expose the TUN queues of this network namespace.
+              mount -t sysfs -o ro,nosuid,nodev,noexec sysfs /sys
               mount -t tmpfs tmpfs /run
               mkdir -p /run/systemd/resolve
               touch /run/systemd/resolve/{stub-resolv.conf,resolv.conf}
               ip link set lo up
               ip tuntap add dev testtun mode tun
+              test -d /sys/class/net/testtun/queues
               ip tuntap del dev testtun mode tun
               go test -count=1 -timeout=5m -run "^Test(IncomingConnections|SubnetRoutes)$" ./tstest/integration -verbose-tailscaled
             '
