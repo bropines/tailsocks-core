@@ -1443,7 +1443,10 @@ func TestForwarderRcodeWithHungTCP(t *testing.T) {
 
 	// Longer than the query helper's context, so a regression that waits on
 	// the hung TCP arm fails as a context error.
-	tstest.Replace(t, &tcpQueryTimeout, 10*time.Second)
+	configure := func(f *forwarder) {
+		beVerbose(f)
+		f.testTCPTimeout = 10 * time.Second
+	}
 
 	for _, family := range []string{"udp", "tcp"} {
 		t.Run(family, func(t *testing.T) {
@@ -1460,7 +1463,7 @@ func TestForwarderRcodeWithHungTCP(t *testing.T) {
 				HangTCP:     true,
 				OnTCPAccept: func() { accepted.Store(true) },
 			}, response, func(bool, []byte) {})
-			resp, err := runTestQueryWithFamily(t, request, family, beVerbose, port)
+			resp, err := runTestQueryWithFamily(t, request, family, configure, port)
 			if err != nil {
 				t.Fatalf("runTestQueryWithFamily: %v", err)
 			}
@@ -1658,9 +1661,7 @@ func TestSendTCPReadTimeout(t *testing.T) {
 		makeTestResponse(t, domain, dns.RCodeSuccess), func(isTCP bool, gotRequest []byte) {})
 
 	const shortTimeout = 250 * time.Millisecond
-	tstest.Replace(t, &tcpQueryTimeout, shortTimeout)
-
-	fwd := newTestForwarder(t, nil)
+	fwd := newTestForwarder(t, func(f *forwarder) { f.testTCPTimeout = shortTimeout })
 
 	fq := &forwardQuery{
 		txid:           getTxID(request),
