@@ -51,10 +51,18 @@ jobs:
 
       - name: Check inbound and subnet routes in an isolated TUN namespace
         run: |
+          if ! test -c /dev/net/tun; then sudo modprobe tun; fi
+          test -c /dev/net/tun
+          # Keep the host D-Bus and resolved sockets out of the network namespace.
           sudo env "PATH=$PATH" "GOCACHE=$(go env GOCACHE)" "GOMODCACHE=$(go env GOMODCACHE)" \
             GOFLAGS=-buildvcs=false unshare --net --mount --pid --fork --mount-proc bash -ec '
+              mount -t tmpfs tmpfs /run
+              mkdir -p /run/systemd/resolve
+              touch /run/systemd/resolve/{stub-resolv.conf,resolv.conf}
               ip link set lo up
-              go test -count=1 -timeout=5m -run "^Test(IncomingConnections|SubnetRoutes)$" ./tstest/integration
+              ip tuntap add dev testtun mode tun
+              ip tuntap del dev testtun mode tun
+              go test -count=1 -timeout=5m -run "^Test(IncomingConnections|SubnetRoutes)$" ./tstest/integration -verbose-tailscaled
             '
 
       - name: Build Plan 9 CLI and daemon
