@@ -7,10 +7,19 @@ import (
 	"net/netip"
 	"os"
 	"strings"
+	"sync/atomic"
 
 	"tailscale.com/net/tsaddr"
 	"tailscale.com/types/dnstype"
 )
+
+var fallbackDNSOverride atomic.Pointer[string]
+
+// SetFallbackDNS overrides TS_DNS_FALLBACK for noopManager.GetBaseConfig at runtime.
+func SetFallbackDNS(raw string) {
+	v := raw
+	fallbackDNSOverride.Store(&v)
+}
 
 type noopManager struct{}
 
@@ -22,7 +31,11 @@ func (m noopManager) GetBaseConfig() (OSConfig, error) {
 	// none (e.g. no exit node, no custom DNS in the admin console).
 	// Set by the TailSocks bridge from the user-configured DnsFallbacks option.
 	// Accepts comma-separated "1.2.3.4" or "1.2.3.4:53" entries.
-	if ns := os.Getenv("TS_DNS_FALLBACK"); ns != "" {
+	ns := os.Getenv("TS_DNS_FALLBACK")
+	if p := fallbackDNSOverride.Load(); p != nil {
+		ns = *p
+	}
+	if ns != "" {
 		var nameservers []netip.Addr
 		var resolvers []*dnstype.Resolver // TailSocks: with their ports, for quad-100's "." route
 		for _, s := range strings.Split(ns, ",") {

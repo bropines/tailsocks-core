@@ -148,12 +148,11 @@ func newHTTPProxy(logf logger.Logf, ln net.Listener, dialer *tsdial.Dialer) (loc
 		newProxyTransports(ln, dialer, dialer.UserDial))
 	// Not envknob: it logs the values. The peers' check comes first, so
 	// a closed proxy tells a peer nothing about the password.
-	user, pass := httpProxyCredentials()
-	h := peers.handler(requireProxyAuth(user, pass, proxy))
+	h := peers.handler(requireProxyAuthDynamic(true, proxy))
 	// The local network always gives the password, also when
 	// TS_HTTP_PROXY_AUTH=0 leaves the local proxy without one: parseLANConfig
 	// needs it.
-	lanH := peers.handler(requireProxyAuth(os.Getenv("TS_SOCKS5_USER"), os.Getenv("TS_SOCKS5_PASS"), proxy))
+	lanH := peers.handler(requireProxyAuthDynamic(false, proxy))
 	return &http.Server{Handler: h, ConnContext: httpConnContext}, newLANHTTP(lanH)
 }
 
@@ -161,9 +160,10 @@ func newHTTPProxy(logf logger.Logf, ln net.Listener, dialer *tsdial.Dialer) (loc
 // serves the clients of lan_proxy.go.
 func newSOCKSProxy(logf logger.Logf, ln net.Listener, dialer *tsdial.Dialer) *socks5.Server {
 	return &socks5.Server{
-		Username: os.Getenv("TS_SOCKS5_USER"),
-		Password: os.Getenv("TS_SOCKS5_PASS"),
-		Logf:     logger.WithPrefix(logf, "socks5: "),
+		Username:    os.Getenv("TS_SOCKS5_USER"),
+		Password:    os.Getenv("TS_SOCKS5_PASS"),
+		Credentials: socksProxyCredentials,
+		Logf:        logger.WithPrefix(logf, "socks5: "),
 		Dialer:   ownUDPRelays.guardDial(guardProxyDial(ln, dialer.UserDial)),
 
 		UDPSender:   ownUDPRelays.sender,

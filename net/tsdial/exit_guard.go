@@ -28,6 +28,7 @@ import (
 	"errors"
 	"net"
 	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -50,9 +51,18 @@ const (
 	exitSelected        // an exit node is selected, reachable or not
 )
 
+// ExitGuardConfig holds the ExitGuard settings that may be updated at runtime.
+type ExitGuardConfig struct {
+	Allow      []netip.Prefix
+	AllowCGNAT bool
+	DirectDNS  bool
+	Resolvers  []netip.AddrPort
+}
+
 // ExitGuard decides whether a destination may be dialed outside Tailscale.
-// Its zero value knows nothing yet, and so refuses. All methods are safe for
-// concurrent use; the checks take no locks, so they can be made from any dial.
+// Its zero value is enabled and knows nothing yet, and so refuses. All methods
+// are safe for concurrent use; the hot-path checks take no locks, so they can
+// be made from any dial.
 type ExitGuard struct {
 	// AllowCGNAT lets 100.64.0.0/10 addresses that no peer has be dialed
 	// directly: another network uses that range. Set before use.
@@ -116,6 +126,14 @@ type ExitGuard struct {
 	// TailSocks desktop.
 	BeforeRoutes bool
 
+	// disabled turns the guard into a zero-overhead no-op when true. Its zero
+	// value is false (enabled) so directly constructed guards keep working.
+	disabled atomic.Bool
+	// cfg holds runtime-updated config snapshots. When nil, the exported Allow,
+	// AllowCGNAT, DirectDNS, and Resolvers fields are read directly.
+	cfg   atomic.Pointer[ExitGuardConfig]
+	cfgMu sync.Mutex
+
 	state    atomic.Int32
 	allowLAN atomic.Bool
 	// pending: the app has an exit node selected that the daemon's prefs may
@@ -129,6 +147,123 @@ type ExitGuard struct {
 
 	mu     sync.Mutex
 	direct map[*directConn]struct{} // see Track
+}
+
+// Enabled reports whether the kill switch is active. A nil or disabled guard
+// behaves identically to the switch being turned off.
+func (g *ExitGuard) Enabled() bool {
+	return g != nil && !g.disabled.Load()
+}
+
+// SetEnabled turns the kill switch on or off at runtime. When transitioning on,
+// any tracked direct connections that violate the current policy are closed.
+// OnState is invoked whenever the enabled state changes.
+func (g *ExitGuard) SetEnabled(on bool) {
+	if g == nil {
+		return
+	}
+	wasDisabled := g.disabled.Swap(!on)
+	if wasDisabled == !on {
+		return
+	}
+	if on {
+		g.closeRefused()
+	}
+	if g.OnState != nil {
+		g.OnState()
+	}
+}
+
+func (g *ExitGuard) configSnapshot() ExitGuardConfig {
+	if c := g.cfg.Load(); c != nil {
+		return ExitGuardConfig{
+			Allow:      slices.Clone(c.Allow),
+			AllowCGNAT: c.AllowCGNAT,
+			DirectDNS:  c.DirectDNS,
+			Resolvers:  slices.Clone(c.Resolvers),
+		}
+	}
+	return ExitGuardConfig{
+		Allow:      slices.Clone(g.Allow),
+		AllowCGNAT: g.AllowCGNAT,
+		DirectDNS:  g.DirectDNS,
+		Resolvers:  slices.Clone(g.Resolvers),
+	}
+}
+
+// Config returns a snapshot copy of g's current runtime configuration.
+func (g *ExitGuard) Config() ExitGuardConfig {
+	if g == nil {
+		return ExitGuardConfig{}
+	}
+	return g.configSnapshot()
+}
+
+// SetConfig atomically replaces g's runtime configuration. If g is enabled,
+// any tracked direct connections that are no longer allowed are closed.
+func (g *ExitGuard) SetConfig(c ExitGuardConfig) {
+	if g == nil {
+		return
+	}
+	next := &ExitGuardConfig{
+		Allow:      slices.Clone(c.Allow),
+		AllowCGNAT: c.AllowCGNAT,
+		DirectDNS:  c.DirectDNS,
+		Resolvers:  slices.Clone(c.Resolvers),
+	}
+	g.cfgMu.Lock()
+	g.cfg.Store(next)
+	g.cfgMu.Unlock()
+	if g.Enabled() {
+		g.closeRefused()
+	}
+}
+
+// UpdateConfig atomically reads, modifies via fn, and stores g's runtime
+// configuration. If g is enabled, any tracked direct connections that are no
+// longer allowed are closed.
+func (g *ExitGuard) UpdateConfig(fn func(*ExitGuardConfig)) {
+	if g == nil || fn == nil {
+		return
+	}
+	g.cfgMu.Lock()
+	next := g.configSnapshot()
+	fn(&next)
+	next.Allow = slices.Clone(next.Allow)
+	next.Resolvers = slices.Clone(next.Resolvers)
+	g.cfg.Store(&next)
+	g.cfgMu.Unlock()
+	if g.Enabled() {
+		g.closeRefused()
+	}
+}
+
+func (g *ExitGuard) allowList() []netip.Prefix {
+	if c := g.cfg.Load(); c != nil {
+		return c.Allow
+	}
+	return g.Allow
+}
+
+func (g *ExitGuard) allowCGNAT() bool {
+	if c := g.cfg.Load(); c != nil {
+		return c.AllowCGNAT
+	}
+	return g.AllowCGNAT
+}
+
+func (g *ExitGuard) directDNS() bool {
+	if c := g.cfg.Load(); c != nil {
+		return c.DirectDNS
+	}
+	return g.DirectDNS
+}
+
+func (g *ExitGuard) resolvers() []netip.AddrPort {
+	if c := g.cfg.Load(); c != nil {
+		return c.Resolvers
+	}
+	return g.Resolvers
 }
 
 // ExpectExitNode says that the app has an exit node selected which it will
@@ -160,7 +295,7 @@ func (g *ExitGuard) SetPrefs(selected, allowLAN bool) {
 	if g == nil {
 		return
 	}
-	if g.Gate != nil {
+	if g.Enabled() && g.Gate != nil {
 		g.Gate(selected || g.pending.Load(), allowLAN)
 	}
 	g.allowLAN.Store(allowLAN)
@@ -173,11 +308,13 @@ func (g *ExitGuard) SetPrefs(selected, allowLAN bool) {
 	default:
 		g.setState(exitNone)
 	}
-	g.closeRefused()
+	if g.Enabled() {
+		g.closeRefused()
+	}
 }
 
 func (g *ExitGuard) setState(s int32) {
-	if g.state.Swap(s) != s && g.OnState != nil {
+	if g.state.Swap(s) != s && g.Enabled() && g.OnState != nil {
 		g.OnState()
 	}
 }
@@ -206,7 +343,7 @@ func (g *ExitGuard) SetPublicName(public func(name string) bool) {
 // network, once every way through the exit node has failed. Never at the same
 // time: the name would be out before the exit node had a chance to answer.
 func (g *ExitGuard) MayAskDirectly(name string) bool {
-	if !g.Enforcing() || !g.DirectDNS {
+	if !g.Enforcing() || !g.directDNS() {
 		return false
 	}
 	f := g.publicName.Load()
@@ -215,7 +352,7 @@ func (g *ExitGuard) MayAskDirectly(name string) bool {
 
 // AskingDirectly reports such a question. It carries no name on purpose.
 func (g *ExitGuard) AskingDirectly() {
-	if g != nil && g.OnDirectDNS != nil {
+	if g.Enabled() && g.OnDirectDNS != nil {
 		g.OnDirectDNS()
 	}
 }
@@ -223,10 +360,10 @@ func (g *ExitGuard) AskingDirectly() {
 // DirectResolvers are the servers such a question may go to: none inside the
 // tailnet's ranges, which lead nowhere outside Tailscale or to a stranger.
 func (g *ExitGuard) DirectResolvers() (out []netip.AddrPort) {
-	if g == nil {
+	if !g.Enabled() {
 		return nil
 	}
-	for _, ipp := range g.Resolvers {
+	for _, ipp := range g.resolvers() {
 		if !tsaddr.IsTailscaleIP(ipp.Addr().Unmap()) {
 			out = append(out, ipp)
 		}
@@ -237,12 +374,12 @@ func (g *ExitGuard) DirectResolvers() (out []netip.AddrPort) {
 // Enforcing reports whether traffic must leave through an exit node: one is
 // selected, or it is not known yet that none is.
 func (g *ExitGuard) Enforcing() bool {
-	return g != nil && g.state.Load() != exitNone
+	return g.Enabled() && g.state.Load() != exitNone
 }
 
 // ExitRouteUp reports whether the selected exit node's route is there.
 func (g *ExitGuard) ExitRouteUp() bool {
-	if g == nil {
+	if !g.Enabled() {
 		return false
 	}
 	f := g.exitRouteUp.Load()
@@ -252,7 +389,7 @@ func (g *ExitGuard) ExitRouteUp() bool {
 // CheckDial reports whether ip may be dialed: nil when it is reached through
 // Tailscale or may be dialed directly, the refusal otherwise.
 func (g *ExitGuard) CheckDial(ip netip.Addr) error {
-	if g == nil {
+	if !g.Enabled() {
 		return nil
 	}
 	if g.isRouted(ip) {
@@ -265,7 +402,7 @@ func (g *ExitGuard) CheckDial(ip netip.Addr) error {
 // ask for a route: the caller has already found none, and a route that shows
 // up in between must not turn into permission for a direct dial.
 func (g *ExitGuard) checkDirect(ip netip.Addr) error {
-	if g == nil {
+	if !g.Enabled() {
 		return nil
 	}
 	err := g.refusal(ip)
@@ -278,12 +415,15 @@ func (g *ExitGuard) checkDirect(ip netip.Addr) error {
 // refusal is checkDirect without telling anyone: a connection that is closed
 // because an exit node was selected does not mean the exit node is missing.
 func (g *ExitGuard) refusal(ip netip.Addr) error {
+	if !g.Enabled() {
+		return nil
+	}
 	ip = ip.Unmap()
 	if ip.IsLoopback() || ip.IsUnspecified() {
 		return nil // this device
 	}
 	if tsaddr.IsTailscaleIP(ip) {
-		if g.AllowCGNAT && ip.Is4() {
+		if g.allowCGNAT() && ip.Is4() {
 			return nil
 		}
 		return ErrExitGuardTailnet
@@ -376,7 +516,7 @@ func (c *directConn) abort() {
 //
 // trackCtx is Track for a connection dialed with ctx; see exit_allow.go.
 func (g *ExitGuard) trackCtx(ctx context.Context, c net.Conn, ip netip.Addr) (net.Conn, error) {
-	if g == nil || ip.Unmap().IsLoopback() {
+	if !g.Enabled() || ip.Unmap().IsLoopback() {
 		return c, nil
 	}
 	dc := &directConn{Conn: c, g: g, ip: ip, withoutAllow: isWithoutAllow(ctx)}
@@ -422,7 +562,7 @@ func (g *ExitGuard) closeRefused() {
 
 // isRouted reports whether ip is reached through Tailscale.
 func (g *ExitGuard) isRouted(ip netip.Addr) bool {
-	if g == nil {
+	if !g.Enabled() {
 		return false
 	}
 	f := g.routed.Load()
@@ -484,7 +624,7 @@ func (d *Dialer) lookupWithFallback(ctx context.Context, r *net.Resolver, networ
 	// which may be the tailnet's. Other resolvers and names still get them.
 	// Without a guard host is never changed.
 	exact, first := host, host
-	if g != nil && !g.SearchDomains {
+	if g.Enabled() && !g.SearchDomains {
 		exact = strings.TrimSuffix(host, ".") + "."
 	}
 	if triedPublic && g.IsPublicName(host) {

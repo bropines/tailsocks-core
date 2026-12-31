@@ -703,8 +703,8 @@ func (d *Dialer) dialOneUser(ctx context.Context, network string, ipp netip.Addr
 	// for the route itself). What is dialed directly, the guard also closes
 	// once an exit node is selected; see ExitGuard.Track.
 	g := d.ExitGuard
-	direct := g != nil && (d.UseNetstackForIP != nil || !g.isRouted(ipp.Addr()))
-	if g != nil && !direct && !g.BeforeRoutes && g.Enforcing() {
+	direct := g.Enabled() && (d.UseNetstackForIP != nil || !g.isRouted(ipp.Addr()))
+	if g.Enabled() && !direct && !g.BeforeRoutes && g.Enforcing() {
 		// With a kernel TUN the network map can have a route before the
 		// system does. SystemDial is no substitute: it always goes around
 		// the exit node. The TUN's dial is made here, since another look at
@@ -835,7 +835,7 @@ func (d *Dialer) dialPeerAPI(ctx context.Context, network, addr string) (net.Con
 	}
 	// TailSocks: this is for peers only, so ExitGuard.Allow does not apply: a
 	// stranger may have the address of a peer that is gone.
-	if g := d.ExitGuard; !g.isRouted(ipp.Addr()) {
+	if g := d.ExitGuard; g.Enabled() && !g.isRouted(ipp.Addr()) {
 		if err := g.checkDirect(ipp.Addr()); err != nil {
 			return nil, err
 		}

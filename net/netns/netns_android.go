@@ -12,6 +12,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 
 	"golang.org/x/sys/unix"
@@ -78,7 +79,25 @@ const androidProtectedFromVpnMark = 0x20000
 // Some people want exactly that — a control plane reachable only through
 // another client's proxy — at the cost of double encapsulation and a loop
 // whenever that client needs this tunnel to work.
+// vpnBypassOverride holds a runtime override for TS_VPN_BYPASS (0=env, 1=on, 2=off).
+var vpnBypassOverride atomic.Int32
+
+// SetVPNBypass overrides TS_VPN_BYPASS at runtime without restarting tailscaled.
+func SetVPNBypass(enabled bool) {
+	if enabled {
+		vpnBypassOverride.Store(1)
+	} else {
+		vpnBypassOverride.Store(2)
+	}
+}
+
 func socketMark() int {
+	switch vpnBypassOverride.Load() {
+	case 1:
+		return TailsocksBypassMark | androidProtectedFromVpnMark
+	case 2:
+		return TailsocksBypassMark
+	}
 	if v := strings.TrimSpace(strings.ToLower(os.Getenv("TS_VPN_BYPASS"))); v == "0" || v == "false" || v == "off" || v == "no" {
 		return TailsocksBypassMark
 	}

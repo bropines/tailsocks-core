@@ -1584,10 +1584,63 @@ var (
 
 	dnsRescueResolversOnce sync.Once
 	dnsRescueResolversLazy []*dnstype.Resolver
+
+	// TailSocks runtime overrides (0 = unset/env, 1 = on, 2 = off).
+	dnsRescueOverride          atomic.Int32
+	dnsRescueFallbacksOverride atomic.Pointer[[]*dnstype.Resolver]
 )
+
+// SetDNSRescue overrides TS_DNS_RESCUE at runtime without restarting tailscaled.
+func SetDNSRescue(enabled bool) {
+	if enabled {
+		dnsRescueOverride.Store(1)
+	} else {
+		dnsRescueOverride.Store(2)
+	}
+}
+
+// SetDNSFallbacks overrides TS_DNS_FALLBACK at runtime for DNS rescue.
+func SetDNSFallbacks(raw string) {
+	parsed := parseDNSRescueResolvers(raw)
+	dnsRescueFallbacksOverride.Store(&parsed)
+}
+
+func parseDNSRescueResolvers(raw string) []*dnstype.Resolver {
+	var out []*dnstype.Resolver
+	for _, s := range strings.Split(raw, ",") {
+		s = strings.TrimSpace(s)
+		if s == "" {
+			continue
+		}
+		var ipp netip.AddrPort
+		if v, err := netip.ParseAddrPort(s); err == nil {
+			ipp = v
+		} else if a, err := netip.ParseAddr(s); err == nil {
+			ipp = netip.AddrPortFrom(a, 53)
+		} else {
+			continue
+		}
+		// Never rescue through our own MagicDNS service IPs: the query
+		// would come straight back into this resolver.
+		if ipp.Addr() == tsaddr.TailscaleServiceIP() || ipp.Addr() == tsaddr.TailscaleServiceIPv6() {
+			continue
+		}
+		out = append(out, &dnstype.Resolver{Addr: ipp.String()})
+		if len(out) == dnsRescueMaxResolvers {
+			break
+		}
+	}
+	return out
+}
 
 // dnsRescueEnabled reports whether the rescue is switched on.
 func dnsRescueEnabled() bool {
+	switch dnsRescueOverride.Load() {
+	case 1:
+		return true
+	case 2:
+		return false
+	}
 	switch strings.ToLower(strings.TrimSpace(dnsRescueEnv())) {
 	case "0", "false", "off", "no":
 		return false
@@ -1595,32 +1648,13 @@ func dnsRescueEnabled() bool {
 	return true
 }
 
-// dnsRescueBaseResolvers returns the OS base-config resolvers, parsed once.
+// dnsRescueBaseResolvers returns the OS base-config resolvers.
 func dnsRescueBaseResolvers() []*dnstype.Resolver {
+	if p := dnsRescueFallbacksOverride.Load(); p != nil {
+		return *p
+	}
 	dnsRescueResolversOnce.Do(func() {
-		for _, s := range strings.Split(dnsRescueFallbackEnv(), ",") {
-			s = strings.TrimSpace(s)
-			if s == "" {
-				continue
-			}
-			var ipp netip.AddrPort
-			if v, err := netip.ParseAddrPort(s); err == nil {
-				ipp = v
-			} else if a, err := netip.ParseAddr(s); err == nil {
-				ipp = netip.AddrPortFrom(a, 53)
-			} else {
-				continue
-			}
-			// Never rescue through our own MagicDNS service IPs: the query
-			// would come straight back into this resolver.
-			if ipp.Addr() == tsaddr.TailscaleServiceIP() || ipp.Addr() == tsaddr.TailscaleServiceIPv6() {
-				continue
-			}
-			dnsRescueResolversLazy = append(dnsRescueResolversLazy, &dnstype.Resolver{Addr: ipp.String()})
-			if len(dnsRescueResolversLazy) == dnsRescueMaxResolvers {
-				break
-			}
-		}
+		dnsRescueResolversLazy = parseDNSRescueResolvers(dnsRescueFallbackEnv())
 	})
 	return dnsRescueResolversLazy
 }

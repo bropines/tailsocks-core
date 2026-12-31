@@ -134,6 +134,10 @@ type Server struct {
 	Username string
 	Password string
 
+	// Credentials, if non-nil, overrides Username and Password per connection so
+	// credentials can be rotated without restarting the listener. TailSocks.
+	Credentials func() (user, pass string)
+
 	// UDPSender, if non-nil, reports whether a datagram from sender may come
 	// from the client whose TCP connection is from client. TailSocks: both can
 	// be loopback addresses that netstack uses for peers; see udp_sender.go.
@@ -260,7 +264,11 @@ func (c *Conn) Run() error {
 	// a relay or a UDP association, both of which are meant to idle.
 	c.clientConn.SetDeadline(time.Now().Add(handshakeTimeout))
 
-	needAuth := c.srv.Username != "" || c.srv.Password != ""
+	wantUser, wantPass := c.srv.Username, c.srv.Password
+	if c.srv.Credentials != nil {
+		wantUser, wantPass = c.srv.Credentials()
+	}
+	needAuth := wantUser != "" || wantPass != ""
 	authMethod := noAuthRequired
 	if needAuth {
 		authMethod = passwordAuth
@@ -292,8 +300,8 @@ func (c *Conn) Run() error {
 	// the username or password a byte at a time by timing the reject. Evaluate
 	// both halves unconditionally so the username result doesn't gate whether
 	// the password is examined.
-	userMatch := subtle.ConstantTimeCompare([]byte(user), []byte(c.srv.Username))
-	pwdMatch := subtle.ConstantTimeCompare([]byte(pwd), []byte(c.srv.Password))
+	userMatch := subtle.ConstantTimeCompare([]byte(user), []byte(wantUser))
+	pwdMatch := subtle.ConstantTimeCompare([]byte(pwd), []byte(wantPass))
 	if err != nil || userMatch != 1 || pwdMatch != 1 {
 		c.clientConn.Write([]byte{1, 1}) // auth error
 		return err

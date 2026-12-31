@@ -42,7 +42,7 @@ func (g *ExitGuard) SetTailnet(tailnet func(netip.Addr) (in, known bool)) {
 // TailnetChanged says that what SetTailnet's function answers may have
 // changed: what Allow let through may belong to the tailnet now.
 func (g *ExitGuard) TailnetChanged() {
-	if g != nil && len(g.Allow) > 0 {
+	if g.Enabled() && len(g.allowList()) > 0 {
 		g.closeRefused()
 	}
 }
@@ -59,11 +59,15 @@ func isWithoutAllow(ctx context.Context) bool { return ctx.Value(withoutAllowKey
 
 // listed reports whether ip is in Allow. That alone permits nothing.
 func (g *ExitGuard) listed(ip netip.Addr) bool {
-	if g == nil || len(g.Allow) == 0 {
+	if !g.Enabled() {
+		return false
+	}
+	allow := g.allowList()
+	if len(allow) == 0 {
 		return false
 	}
 	ip = ip.Unmap().WithZone("") // a prefix contains no address with a zone
-	return slices.ContainsFunc(g.Allow, func(p netip.Prefix) bool { return p.Contains(ip) })
+	return slices.ContainsFunc(allow, func(p netip.Prefix) bool { return p.Contains(ip) })
 }
 
 // whose asks SetTailnet's function.
@@ -108,7 +112,7 @@ func (g *ExitGuard) refusalWithAllow(ip netip.Addr, withoutAllow bool) error {
 
 // checkDirectCtx is checkDirect with Allow, for a dial with ctx.
 func (g *ExitGuard) checkDirectCtx(ctx context.Context, ip netip.Addr) error {
-	if g == nil {
+	if !g.Enabled() {
 		return nil
 	}
 	err := g.refusalWithAllow(ip, isWithoutAllow(ctx))
@@ -131,10 +135,11 @@ func (d *Dialer) allowResolverDial(host string) func(ctx context.Context, networ
 	if servers := g.allowedResolvers(host); len(servers) > 0 && !g.ExitRouteUp() {
 		return resolverDial(servers, g.block, d.dialOneUser)
 	}
+	resolvers := g.resolvers()
 	if g.IsPublicName(host) {
-		return resolverDial(g.Resolvers, g.block, d.dialOneUser)
+		return resolverDial(resolvers, g.block, d.dialOneUser)
 	}
-	return resolverDial(g.Resolvers, g.block, func(ctx context.Context, network string, ipp netip.AddrPort) (net.Conn, error) {
+	return resolverDial(resolvers, g.block, func(ctx context.Context, network string, ipp netip.AddrPort) (net.Conn, error) {
 		return d.dialOneUser(WithoutAllow(ctx), network, ipp)
 	})
 }
@@ -142,7 +147,7 @@ func (d *Dialer) allowResolverDial(host string) func(ctx context.Context, networ
 // IsPublicName reports whether name is certainly a public one; see
 // SetPublicName.
 func (g *ExitGuard) IsPublicName(name string) bool {
-	if g == nil {
+	if !g.Enabled() {
 		return false
 	}
 	f := g.publicName.Load()
@@ -152,10 +157,10 @@ func (g *ExitGuard) IsPublicName(name string) bool {
 // allowedResolvers are the Resolvers that are asked for host directly because
 // they are in Allow. A name that may belong to the tailnet is never asked so.
 func (g *ExitGuard) allowedResolvers(host string) (out []netip.AddrPort) {
-	if g == nil || len(g.Allow) == 0 || !g.IsPublicName(host) {
+	if !g.Enabled() || len(g.allowList()) == 0 || !g.IsPublicName(host) {
 		return nil
 	}
-	for _, ipp := range g.Resolvers {
+	for _, ipp := range g.resolvers() {
 		if g.allows(ipp.Addr()) {
 			out = append(out, ipp)
 		}

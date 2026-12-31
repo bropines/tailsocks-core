@@ -18,8 +18,46 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync/atomic"
 	"unicode"
 )
+
+type runtimeProxyAuthState struct {
+	user     string
+	pass     string
+	httpAuth bool
+}
+
+var runtimeProxyAuth atomic.Pointer[runtimeProxyAuthState]
+
+func currentProxyAuth() (user, pass string, httpAuth bool) {
+	if s := runtimeProxyAuth.Load(); s != nil {
+		return s.user, s.pass, s.httpAuth
+	}
+	return os.Getenv("TS_SOCKS5_USER"), os.Getenv("TS_SOCKS5_PASS"), os.Getenv("TS_HTTP_PROXY_AUTH") != "0"
+}
+
+// setRuntimeProxyAuth updates the SOCKS5 and HTTP proxy credentials at runtime.
+// When httpAuth is true and credentials are non-empty, they are validated for
+// HTTP Basic auth before being applied.
+func setRuntimeProxyAuth(user, pass string, httpAuth bool) error {
+	if httpAuth && (user != "" || pass != "") {
+		if err := checkProxyAuth(user, pass); err != nil {
+			return err
+		}
+	}
+	runtimeProxyAuth.Store(&runtimeProxyAuthState{
+		user:     user,
+		pass:     pass,
+		httpAuth: httpAuth,
+	})
+	return nil
+}
+
+func socksProxyCredentials() (user, pass string) {
+	user, pass, _ = currentProxyAuth()
+	return user, pass
+}
 
 // httpProxyCredentials returns what the HTTP proxy asks for: the SOCKS5
 // proxy's user name and password, or none when TS_HTTP_PROXY_AUTH is "0". The
@@ -29,10 +67,39 @@ import (
 //
 // Not envknob: it logs the values.
 func httpProxyCredentials() (user, pass string) {
-	if os.Getenv("TS_HTTP_PROXY_AUTH") == "0" {
+	user, pass, httpAuth := currentProxyAuth()
+	if !httpAuth {
 		return "", ""
 	}
-	return os.Getenv("TS_SOCKS5_USER"), os.Getenv("TS_SOCKS5_PASS")
+	return user, pass
+}
+
+// requireProxyAuthDynamic enforces Basic auth using the live runtime credentials
+// (falling back to startup environment variables when unset). When local is
+// false (LAN listener), credentials are always enforced regardless of httpAuth.
+func requireProxyAuthDynamic(local bool, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var user, pass string
+		if local {
+			user, pass = httpProxyCredentials()
+		} else {
+			user, pass = socksProxyCredentials()
+		}
+		if user == "" && pass == "" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		want := sha256.Sum256([]byte(user + ":" + pass))
+		got := sha256.Sum256(proxyCredentials(r.Header["Proxy-Authorization"]))
+		if subtle.ConstantTimeCompare(got[:], want[:]) != 1 {
+			lanRefused(w, r) // TailSocks desktop: see lan_http.go
+			w.Header().Set("Proxy-Authenticate", `Basic realm="TailSocks", charset="UTF-8"`)
+			http.Error(w, "this proxy needs a user name and a password", http.StatusProxyAuthRequired)
+			return
+		}
+		r.Header.Del("Proxy-Authorization")
+		next.ServeHTTP(w, r)
+	})
 }
 
 // checkProxyAuth returns why Basic authentication (RFC 7617) cannot carry

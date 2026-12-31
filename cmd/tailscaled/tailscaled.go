@@ -130,6 +130,7 @@ var args struct {
 
 	cleanUp             bool
 	confFile            string // empty, file path, or "vm:user-data"
+	tailsocksConfig     string // optional path to TailSocks JSON startup config
 	debug               string
 	port                uint16
 	statepath           string
@@ -204,6 +205,15 @@ func main() {
 		beCLI()
 		return
 	}
+	var tsCfg *tailsocksStartupConfig
+	if len(os.Args) <= 1 || subCommands[os.Args[1]] == nil {
+		var err error
+		tsCfg, err = loadTailsocksStartupConfigFromArgs(os.Args[1:])
+		if err != nil {
+			log.SetFlags(0)
+			log.Fatal(err)
+		}
+	}
 	envknob.ApplyDiskConfig()
 	applyIntegrationTestEnvKnob()
 
@@ -234,6 +244,7 @@ func main() {
 	flag.BoolVar(&printVersion, "version", false, "print version information and exit")
 	flag.BoolVar(&args.disableLogs, "no-logs-no-support", false, "disable log uploads; this also disables any technical support")
 	flag.StringVar(&args.confFile, "config", "", "path to config file, or 'vm:user-data' to use the VM's user-data (EC2); prefix with 'optional:' to boot unconfigured when the source is absent instead of failing")
+	flag.StringVar(&args.tailsocksConfig, "tailsocks-config", "", "optional path to a TailSocks JSON startup config file (or set TAILSOCKS_CONFIG)")
 	if buildfeatures.HasTPM {
 		flag.Var(&args.hardwareAttestation, "hardware-attestation", `use hardware-backed keys to bind node identity to this device when supported
 by the OS and hardware. Uses TPM 2.0 on Linux and Windows; SecureEnclave on
@@ -273,6 +284,7 @@ store state on filesystem.`)
 			log.Fatalf("tailscaled does not take non-flag arguments: %q", flag.Args())
 		}
 	}
+	applyTailsocksStartupConfigFlags(tsCfg)
 
 	if f, ok := feature.HookLogSink.GetOk(); ok {
 		f() // redirects the default logger (e.g. to syslog) if requested by flags
@@ -743,6 +755,7 @@ func getLocalBackend(ctx context.Context, logf logger.Logf, logID logid.PublicID
 		return nil, err
 	}
 	dialer.ExitGuard = guard
+	runtimeExitGuard.Store(guard)
 	dialer.SetBus(sys.Bus.Get())
 	sys.Set(dialer)
 

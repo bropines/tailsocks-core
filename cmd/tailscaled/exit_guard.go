@@ -68,14 +68,28 @@ const exitGuardDNSQuiet = time.Minute
 // exitGuardPoll is how often a warning in force is checked for being over.
 const exitGuardPoll = 2 * time.Second
 
-// newExitGuard returns the kill switch, or nil when it is off.
+// runtimeExitGuard holds the live ExitGuard instance so tailsocks-runtime can
+// toggle or reconfigure it without restarting tailscaled.
+var runtimeExitGuard atomic.Pointer[tsdial.ExitGuard]
+
+// newExitGuard returns the kill switch, always non-nil so it can be toggled
+// or reconfigured at runtime. When TS_EXIT_GUARD is not "1", the returned guard
+// starts disabled (a zero-overhead no-op).
 func newExitGuard(logf logger.Logf, sys *tsd.System) (*tsdial.ExitGuard, error) {
-	if os.Getenv("TS_EXIT_GUARD") != "1" {
-		return nil, nil
-	}
-	allow, err := exitallow.Parse(os.Getenv("TS_EXIT_GUARD_ALLOW"))
-	if err != nil {
-		return nil, fmt.Errorf("the networks allowed beside the exit node kill switch (TS_EXIT_GUARD_ALLOW): %w", err)
+	enabled := os.Getenv("TS_EXIT_GUARD") == "1"
+	var allow []netip.Prefix
+	if enabled {
+		var err error
+		allow, err = exitallow.Parse(os.Getenv("TS_EXIT_GUARD_ALLOW"))
+		if err != nil {
+			return nil, fmt.Errorf("the networks allowed beside the exit node kill switch (TS_EXIT_GUARD_ALLOW): %w", err)
+		}
+	} else if raw := os.Getenv("TS_EXIT_GUARD_ALLOW"); raw != "" {
+		if parsed, err := exitallow.Parse(raw); err == nil {
+			allow = parsed
+		} else {
+			logf("exit node kill switch: ignoring invalid TS_EXIT_GUARD_ALLOW while off: %v", err)
+		}
 	}
 	g := &tsdial.ExitGuard{
 		Allow:      allow,
@@ -89,21 +103,24 @@ func newExitGuard(logf logger.Logf, sys *tsd.System) (*tsdial.ExitGuard, error) 
 	// Mode's kernel TUN carries could never be found to go into it: it goes out
 	// as before 93, through the system's routes.
 	g.BeforeRoutes = runtime.GOOS == "android" || os.Getenv("TS_EXIT_GUARD_BEFORE_ROUTES") == "1"
+	g.SetEnabled(enabled)
 	g.OnDirectDNS = directDNSWarning(logf, sys)
 	g.OnClose = func(n int) {
 		logf("exit node kill switch: closed %d direct connection(s) that are no longer allowed", n)
 	}
-	if os.Getenv("TS_EXIT_GUARD_EXPECT") == "1" {
+	if enabled && os.Getenv("TS_EXIT_GUARD_EXPECT") == "1" {
 		g.ExpectExitNode()
 	}
 	// TailSocks desktop: the TUN service blocks before an exit node is used;
 	// see exit_gate.go.
-	if socket := os.Getenv("TS_EXIT_GATE"); socket != "" {
-		g.Gate = newExitGate(logf, socket).set
-		logf("exit node kill switch: the TUN service at %s blocks before an exit node is used", socket)
-		setTunnelOnly(g, logf, sys, runtime.GOOS) // see tunnel_only.go
-		enableControlAddress(g, logf, socket)     // see control_address.go
-		enableControlLookup(socket)               // see control_lookup.go
+	if enabled {
+		if socket := os.Getenv("TS_EXIT_GATE"); socket != "" {
+			g.Gate = newExitGate(logf, socket).set
+			logf("exit node kill switch: the TUN service at %s blocks before an exit node is used", socket)
+			setTunnelOnly(g, logf, sys, runtime.GOOS) // see tunnel_only.go
+			enableControlAddress(g, logf, socket)     // see control_address.go
+			enableControlLookup(socket)               // see control_lookup.go
+		}
 	}
 	var warning atomic.Bool
 	g.OnBlock = func() {
@@ -141,10 +158,13 @@ func newExitGuard(logf logger.Logf, sys *tsd.System) (*tsdial.ExitGuard, error) 
 			}
 		}()
 	}
-	if len(allow) > 0 {
+	switch {
+	case enabled && len(allow) > 0:
 		logf("exit node kill switch: on, not for %v", allow)
-	} else {
+	case enabled:
 		logf("exit node kill switch: on")
+	default:
+		logf("exit node kill switch: off (available for runtime toggle)")
 	}
 	return g, nil
 }

@@ -75,7 +75,7 @@ func (d *Dialer) tunnelSystem() tunnelSystem {
 // tunnelOnly reports whether this file has a say at all. Userspace networking
 // has no kernel TUN to bind to.
 func (d *Dialer) tunnelOnly() bool {
-	return d.ExitGuard != nil && d.ExitGuard.TunnelOnly && d.UseNetstackForIP == nil
+	return d.ExitGuard.Enabled() && d.ExitGuard.TunnelOnly && d.UseNetstackForIP == nil
 }
 
 // ownAddresses is own on both systems.
